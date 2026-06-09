@@ -3,7 +3,14 @@ import { Box, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 import { createRuntime } from "../runtime/bootstrap.js";
 import { applySlashCommand } from "./commands.js";
-import { createHorizontalBorder, formatMessageLabel, formatStatusLine, uiPalette } from "./layout.js";
+import {
+  createHorizontalBorder,
+  formatApprovalDiffPreview,
+  formatInputContextLine,
+  formatMessageLabel,
+  messageBlockSpacing,
+  uiPalette
+} from "./layout.js";
 import type { RuntimeConfig, Session, SessionSummary } from "../runtime/types.js";
 import type { ChatRuntime, ToolApprovalDecision, ToolApprovalRequest } from "../runtime/chat-runtime.js";
 
@@ -37,13 +44,18 @@ export function App() {
       }
       const resolveApproval = approvalResolver.current;
       const normalized = approvalInput.toLowerCase();
-      if (normalized === "y") {
-        resolveApproval({ approved: true });
+      if (normalized === "a") {
+        resolveApproval({ action: "allow" });
         approvalResolver.current = undefined;
         setPendingApproval(undefined);
         setStatus({ kind: "info", message: `${pendingApproval.toolName} 已允许本次执行。` });
-      } else if (normalized === "n" || key.escape) {
-        resolveApproval({ approved: false });
+      } else if (normalized === "t") {
+        resolveApproval({ action: "trust" });
+        approvalResolver.current = undefined;
+        setPendingApproval(undefined);
+        setStatus({ kind: "info", message: `${pendingApproval.toolName} 已加入当前 session 信任规则。` });
+      } else if (normalized === "d" || key.escape) {
+        resolveApproval({ action: "deny" });
         approvalResolver.current = undefined;
         setPendingApproval(undefined);
         setStatus({ kind: "info", message: `${pendingApproval.toolName} 已拒绝。` });
@@ -61,7 +73,10 @@ export function App() {
         const activeSession =
           restoredSessions.length > 0
             ? await created.runtime.getSession(restoredSessions[0]!.id)
-            : await created.runtime.createSession({ modelName: created.config.defaultModelName });
+            : await created.runtime.createSession({
+                modelName: created.config.defaultModelName,
+                securityMode: created.config.defaultSecurityMode
+              });
         if (cancelled) {
           return;
         }
@@ -85,13 +100,11 @@ export function App() {
   const visibleMessages = useMemo(() => session?.messages.slice(-10) ?? [], [session]);
   const borderWidth = Math.max(30, columns - 2);
   const inputBorder = createHorizontalBorder(borderWidth);
-  const messageCount = session?.messages.length ?? 0;
-  const statusLine = formatStatusLine({
+  const inputContextLine = formatInputContextLine({
     modelName: session?.modelName,
     reasoningEffort: session?.reasoningEffort,
-    messageCount,
-    sessionId: session?.id,
-    busy: isBusy
+    cwd: bundle?.config.cwd,
+    securityMode: session?.securityMode
   });
 
   async function refreshActiveSession(runtime: ChatRuntime, sessionId: string) {
@@ -158,7 +171,8 @@ export function App() {
         return;
       case "new-session": {
         const nextSession = await currentBundle.runtime.createSession({
-          modelName: currentBundle.config.defaultModelName
+          modelName: currentBundle.config.defaultModelName,
+          securityMode: currentBundle.config.defaultSecurityMode
         });
         setSession(nextSession);
         setSessions(await currentBundle.runtime.listSessions());
@@ -182,12 +196,27 @@ export function App() {
         setStatus({ kind: "info", message: result.message });
         return;
       }
+      case "set-security": {
+        const nextSession = await currentBundle.runtime.updateSessionSecurityMode(
+          currentSession.id,
+          result.securityMode
+        );
+        setSession(nextSession);
+        setSessions(await currentBundle.runtime.listSessions());
+        setStatus({ kind: "info", message: result.message });
+        return;
+      }
+      case "edit-security": {
+        const policyPath = await currentBundle.runtime.ensureSessionSecurityPolicy(currentSession.id);
+        setStatus({ kind: "info", message: `${result.message} ${policyPath}` });
+        return;
+      }
     }
   }
 
   function requestToolApproval(request: ToolApprovalRequest): Promise<ToolApprovalDecision> {
     setPendingApproval(request);
-    setStatus({ kind: "info", message: `${request.toolName} 需要确认。按 y 允许本次，按 n 拒绝。` });
+    setStatus({ kind: "info", message: `${request.toolName} 需要确认。allow(a) / deny(d) / trust(t)` });
     return new Promise((resolve) => {
       approvalResolver.current = resolve;
     });
@@ -195,52 +224,52 @@ export function App() {
 
   return (
     <Box flexDirection="column" paddingX={1} paddingY={1}>
-      <Text color={uiPalette.title}>Welcome to Agent Runtime! Type your message or /help for commands.</Text>
-      <Text color={uiPalette.accent}>Tip: /model switches models, /session restores conversations.</Text>
-      <Box height={1} />
+      <Text color={uiPalette.title}>Agent Runtime</Text>
+      <Text color={uiPalette.accent}>/model  /session  /security  /help</Text>
+      <Text color={uiPalette.border}>{inputBorder}</Text>
       <Box flexDirection="column" minHeight={10}>
         {visibleMessages.length === 0 ? <Text color={uiPalette.muted}>No messages yet.</Text> : null}
         {visibleMessages.map((message) => (
-          <Text key={message.id}>
+          <Box key={message.id} flexDirection="column" marginBottom={messageBlockSpacing}>
             <Text color={message.role === "user" ? uiPalette.accent : uiPalette.assistant}>
-              {formatMessageLabel(message.role)}{" "}
+              {formatMessageLabel(message.role)}
             </Text>
             <Text color={uiPalette.text}>{message.content}</Text>
-          </Text>
+          </Box>
         ))}
         {streamingText ? (
-          <Text>
-            <Text color={uiPalette.assistant}>{formatMessageLabel("assistant")} </Text>
+          <Box flexDirection="column" marginBottom={messageBlockSpacing}>
+            <Text color={uiPalette.assistant}>{formatMessageLabel("assistant")}</Text>
             <Text color={uiPalette.text}>{streamingText}</Text>
-          </Text>
+          </Box>
         ) : null}
       </Box>
-      <Text color={uiPalette.muted}>{statusLine}</Text>
+      <Text color={uiPalette.border}>{inputBorder}</Text>
       {pendingApproval ? (
         <Box flexDirection="column">
           <Text color={uiPalette.accent}>
-            {pendingApproval.toolName} 需要确认 [{pendingApproval.safetyLevel}]
+            Review {pendingApproval.toolName} [{pendingApproval.safetyLevel}]
           </Text>
           <Text color={uiPalette.muted}>{pendingApproval.reason}</Text>
-          <Text color={uiPalette.muted}>{formatApprovalArguments(pendingApproval.arguments)}</Text>
+          {formatApprovalDiffPreview(pendingApproval.preview).map((line, index) => (
+            <Text key={`${index}-${line.text}`} color={line.color}>
+              {line.text}
+            </Text>
+          ))}
+          <Text color={uiPalette.muted}>allow(a) / deny(d) / trust(t)</Text>
         </Box>
       ) : null}
-      <Text color={uiPalette.border}>{inputBorder}</Text>
       <Text color={status.kind === "error" ? uiPalette.error : uiPalette.accent}>{status.message}</Text>
       <Box flexDirection="row" flexWrap="wrap">
         <Text color={uiPalette.input}>{isBusy ? "…" : "❯"} </Text>
         <TextInput value={input} onChange={setInput} onSubmit={handleSubmit} focus={!isBusy} />
       </Box>
       <Text color={uiPalette.border}>{inputBorder}</Text>
+      <Text color={uiPalette.input}>{inputContextLine}</Text>
     </Box>
   );
 }
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function formatApprovalArguments(args: Record<string, unknown>): string {
-  const preview = JSON.stringify(args);
-  return preview.length > 160 ? `${preview.slice(0, 160)}...` : preview;
 }

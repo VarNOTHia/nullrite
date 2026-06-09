@@ -1,5 +1,7 @@
 import type {
   ChatMessage,
+  ApprovalAction,
+  DiffPreviewLine,
   ModelMessage,
   ModelStreamEvent,
   ModelConfig,
@@ -7,6 +9,7 @@ import type {
   PermissionAction,
   ReasoningEffort,
   SafetyLevel,
+  SecurityMode,
   Session,
   SessionSummary,
   ToolCall,
@@ -55,10 +58,11 @@ export interface ToolApprovalRequest {
   safetyLevel: SafetyLevel;
   reason: string;
   arguments: Record<string, unknown>;
+  preview: DiffPreviewLine[];
 }
 
 export interface ToolApprovalDecision {
-  approved: boolean;
+  action: ApprovalAction;
 }
 
 export class ChatRuntime {
@@ -83,6 +87,14 @@ export class ChatRuntime {
     input: { modelName: string; reasoningEffort?: ReasoningEffort }
   ): Promise<Session> {
     return this.options.store.updateSessionSettings(id, input);
+  }
+
+  updateSessionSecurityMode(id: string, securityMode: SecurityMode): Promise<Session> {
+    return this.options.store.updateSessionSecurityMode(id, securityMode);
+  }
+
+  ensureSessionSecurityPolicy(id: string): Promise<string> {
+    return this.options.store.ensureSessionSecurityPolicy(id);
   }
 
   async *sendMessage(input: SendMessageInput): AsyncGenerator<RuntimeStreamEvent> {
@@ -150,7 +162,7 @@ export class ChatRuntime {
       });
 
       for (const toolCall of toolCalls) {
-        yield* this.executeToolCall(input, conversation, toolCall);
+        yield* this.executeToolCall(input, conversation, toolCall, session.securityMode ?? "strict");
       }
     }
 
@@ -171,7 +183,8 @@ export class ChatRuntime {
   private async *executeToolCall(
     input: SendMessageInput,
     conversation: ModelMessage[],
-    toolCall: ToolCall
+    toolCall: ToolCall,
+    securityMode: SecurityMode
   ): AsyncGenerator<RuntimeStreamEvent> {
     await this.options.store.appendEvent(input.sessionId, {
       type: "tool_call_requested",
@@ -210,26 +223,40 @@ export class ChatRuntime {
       return;
     }
 
-    const initialDecision = this.options.permissionEngine?.decide(tool, toolCall.arguments) ?? {
+    const effectiveSecurityMode = securityMode === "original" ? "strict" : securityMode;
+    const initialDecision = this.options.permissionEngine?.decide(tool, toolCall.arguments, effectiveSecurityMode) ?? {
       action: "deny" as PermissionAction,
       safetyLevel: tool.safetyLevel,
       reason: "Permission engine is not configured"
     };
+    const policyAllows =
+      securityMode === "original" ? await this.isTrustedBySessionPolicy(input.sessionId, toolCall) : false;
     const finalAction =
-      initialDecision.action === "ask"
-        ? await this.resolveApproval(input, toolCall, initialDecision)
-        : initialDecision.action;
+      policyAllows
+        ? "allow"
+        : initialDecision.action === "ask"
+          ? await this.resolveApproval(input, toolCall, initialDecision)
+          : initialDecision.action;
+
+    if (finalAction === "trust") {
+      await this.options.store.trustToolCall(input.sessionId, {
+        toolName: toolCall.name,
+        target: trustedTargetForToolCall(toolCall)
+      });
+    }
+    const permissionAction: PermissionAction =
+      finalAction === "trust" ? "allow" : finalAction;
 
     await this.options.store.appendEvent(input.sessionId, {
       type: "permission_decided",
       toolCallId: toolCall.id,
       toolName: toolCall.name,
       safetyLevel: initialDecision.safetyLevel,
-      permissionAction: finalAction,
-      reason: initialDecision.reason
+      permissionAction,
+      reason: policyAllows ? "Allowed by original session security policy" : initialDecision.reason
     });
 
-    if (finalAction === "deny") {
+    if (permissionAction === "deny") {
       conversation.push({
         role: "tool",
         toolCallId: toolCall.id,
@@ -280,11 +307,17 @@ export class ChatRuntime {
     }
   }
 
+  private async isTrustedBySessionPolicy(sessionId: string, toolCall: ToolCall): Promise<boolean> {
+    const policy = await this.options.store.readSessionSecurityPolicy(sessionId);
+    const target = trustedTargetForToolCall(toolCall);
+    return policy.trustedTools.some((rule) => rule.toolName === toolCall.name && rule.target === target);
+  }
+
   private async resolveApproval(
     input: SendMessageInput,
     toolCall: ToolCall,
     decision: { safetyLevel: SafetyLevel; reason: string }
-  ): Promise<PermissionAction> {
+  ): Promise<PermissionAction | "trust"> {
     if (!input.approveToolCall) {
       return "deny";
     }
@@ -293,10 +326,58 @@ export class ChatRuntime {
       toolName: toolCall.name,
       safetyLevel: decision.safetyLevel,
       reason: decision.reason,
-      arguments: toolCall.arguments
+      arguments: toolCall.arguments,
+      preview: buildApprovalPreview(toolCall)
     });
-    return result.approved ? "allow" : "deny";
+    return result.action;
   }
+}
+
+function trustedTargetForToolCall(toolCall: ToolCall): string {
+  const path = toolCall.arguments.path;
+  if (typeof path === "string" && path.trim()) {
+    return path.trim();
+  }
+  const command = toolCall.arguments.command;
+  if (typeof command === "string" && command.trim()) {
+    return [command, ...(Array.isArray(toolCall.arguments.args) ? toolCall.arguments.args : [])]
+      .filter((item): item is string => typeof item === "string")
+      .join(" ");
+  }
+  return JSON.stringify(toolCall.arguments);
+}
+
+function buildApprovalPreview(toolCall: ToolCall): DiffPreviewLine[] {
+  switch (toolCall.name) {
+    case "write_file":
+      return [
+        { kind: "context", text: String(toolCall.arguments.path ?? "unknown") },
+        ...splitPreviewLines(String(toolCall.arguments.content ?? "")).map((text) => ({ kind: "add" as const, text }))
+      ];
+    case "edit_file":
+      return [
+        { kind: "context", text: String(toolCall.arguments.path ?? "unknown") },
+        ...splitPreviewLines(String(toolCall.arguments.oldString ?? "")).map((text) => ({
+          kind: "remove" as const,
+          text
+        })),
+        ...splitPreviewLines(String(toolCall.arguments.newString ?? "")).map((text) => ({
+          kind: "add" as const,
+          text
+        }))
+      ];
+    case "delete_path":
+      return [{ kind: "remove", text: `delete ${String(toolCall.arguments.path ?? "unknown")}` }];
+    default:
+      return [{ kind: "context", text: JSON.stringify(toolCall.arguments) }];
+  }
+}
+
+function splitPreviewLines(value: string): string[] {
+  if (!value) {
+    return [""];
+  }
+  return value.split(/\r?\n/).slice(0, 12);
 }
 
 function summarizeToolArguments(args: Record<string, unknown>): string {

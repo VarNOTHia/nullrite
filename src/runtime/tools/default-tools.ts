@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { basename, join } from "node:path";
 import type { ToolDefinition, ToolExecutionResult } from "../types.js";
@@ -6,12 +6,14 @@ import { ToolRegistry } from "./tool-registry.js";
 import {
   isSensitiveWorkspacePath,
   resolveExistingWorkspacePath,
+  resolveWritableWorkspacePath,
   resolveWorkspacePath,
   shouldSkipDirectory
 } from "./workspace-paths.js";
 
 interface DefaultToolOptions {
   workspaceRoot: string;
+  trashRoot?: string;
 }
 
 interface FileEntry {
@@ -20,10 +22,14 @@ interface FileEntry {
 }
 
 export function createDefaultToolRegistry(options: DefaultToolOptions): ToolRegistry {
+  const trashRoot = options.trashRoot ?? join(options.workspaceRoot, ".agent-runtime", "trash");
   return new ToolRegistry([
     createListFilesTool(options.workspaceRoot),
     createReadFileTool(options.workspaceRoot),
     createSearchFilesTool(options.workspaceRoot),
+    createWriteFileTool(options.workspaceRoot),
+    createEditFileTool(options.workspaceRoot),
+    createDeletePathTool(options.workspaceRoot, trashRoot),
     createCommandEvalTool(options.workspaceRoot)
   ]);
 }
@@ -184,6 +190,102 @@ function createCommandEvalTool(workspaceRoot: string): ToolDefinition {
       const cwd = resolveExistingWorkspacePath(workspaceRoot, args.cwd).absolutePath;
       const timeoutMs = clampNumber(args.timeoutMs, 10_000, 500, 30_000);
       return runCommand({ command, args: commandArgs, cwd, timeoutMs });
+    }
+  };
+}
+
+function createWriteFileTool(workspaceRoot: string): ToolDefinition {
+  return {
+    name: "write_file",
+    description: "Create or replace a text file inside the current workspace.",
+    safetyLevel: "S3",
+    progressText: "writing_file...",
+    resultVisibility: "hidden",
+    parameters: {
+      type: "object",
+      required: ["path", "content"],
+      properties: {
+        path: { type: "string", description: "Workspace-relative file path." },
+        content: { type: "string", description: "Complete file content to write." }
+      },
+      additionalProperties: false
+    },
+    execute: async (args) => {
+      const target = resolveWritableWorkspacePath(workspaceRoot, args.path);
+      const content = typeof args.content === "string" ? args.content : "";
+      await mkdir(join(target.absolutePath, ".."), { recursive: true });
+      await writeFile(target.absolutePath, content, "utf8");
+      return jsonResult({
+        path: target.relativePath,
+        bytes: Buffer.byteLength(content, "utf8")
+      });
+    }
+  };
+}
+
+function createEditFileTool(workspaceRoot: string): ToolDefinition {
+  return {
+    name: "edit_file",
+    description: "Replace exact text in a workspace file. Use an empty newString to delete matching content.",
+    safetyLevel: "S3",
+    progressText: "editing_file...",
+    resultVisibility: "hidden",
+    parameters: {
+      type: "object",
+      required: ["path", "oldString", "newString"],
+      properties: {
+        path: { type: "string", description: "Workspace-relative file path." },
+        oldString: { type: "string", description: "Exact text to replace." },
+        newString: { type: "string", description: "Replacement text. Empty string deletes content." },
+        replaceAll: { type: "boolean", description: "Replace all occurrences instead of only the first." }
+      },
+      additionalProperties: false
+    },
+    execute: async (args) => {
+      const target = resolveExistingWorkspacePath(workspaceRoot, args.path);
+      const oldString = readRequiredString(args.oldString, "edit_file.oldString");
+      const newString = typeof args.newString === "string" ? args.newString : "";
+      const raw = await readFile(target.absolutePath, "utf8");
+      if (!raw.includes(oldString)) {
+        throw new Error("edit_file.oldString was not found");
+      }
+      const next = args.replaceAll === true ? raw.split(oldString).join(newString) : raw.replace(oldString, newString);
+      const replacements =
+        args.replaceAll === true ? raw.split(oldString).length - 1 : 1;
+      await writeFile(target.absolutePath, next, "utf8");
+      return jsonResult({
+        path: target.relativePath,
+        replacements,
+        bytes: Buffer.byteLength(next, "utf8")
+      });
+    }
+  };
+}
+
+function createDeletePathTool(workspaceRoot: string, trashRoot: string): ToolDefinition {
+  return {
+    name: "delete_path",
+    description: "Move a workspace file or directory to the project trash instead of deleting it permanently.",
+    safetyLevel: "S4",
+    progressText: "moving_to_trash...",
+    resultVisibility: "hidden",
+    parameters: {
+      type: "object",
+      required: ["path"],
+      properties: {
+        path: { type: "string", description: "Workspace-relative file or directory path to move to trash." }
+      },
+      additionalProperties: false
+    },
+    execute: async (args) => {
+      const target = resolveExistingWorkspacePath(workspaceRoot, args.path);
+      await mkdir(trashRoot, { recursive: true });
+      const trashPath = await uniqueTrashPath(trashRoot, basename(target.relativePath));
+      await rename(target.absolutePath, trashPath);
+      return jsonResult({
+        path: target.relativePath,
+        trashPath: resolveWorkspacePath(workspaceRoot, trashPath).relativePath
+      });
     }
   };
 }
@@ -354,4 +456,18 @@ function runCommand(input: {
 
 function truncateOutput(value: string): string {
   return value.length > 20_000 ? `${value.slice(0, 20_000)}\n[truncated]` : value;
+}
+
+async function uniqueTrashPath(trashRoot: string, name: string): Promise<string> {
+  const safeName = name || "workspace-root";
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const suffix = `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomUUID().slice(0, 8)}`;
+    const candidate = join(trashRoot, `${suffix}-${safeName}`);
+    try {
+      await stat(candidate);
+    } catch {
+      return candidate;
+    }
+  }
+  throw new Error("Failed to allocate trash path");
 }

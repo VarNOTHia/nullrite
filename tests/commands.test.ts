@@ -5,6 +5,7 @@ import type { RuntimeConfig, SessionSummary } from "../src/runtime/types.js";
 const config: RuntimeConfig = {
   cwd: "/project",
   sessionDir: "/project/.agent-runtime/sessions",
+  defaultSecurityMode: "strict",
   defaultModelName: "deepseek-chat",
   defaultModel: {
     name: "deepseek-chat",
@@ -46,7 +47,8 @@ const sessions: SessionSummary[] = [
     createdAt: "2026-06-09T00:00:00.000Z",
     updatedAt: "2026-06-09T00:00:00.000Z",
     messageCount: 2,
-    modelName: "deepseek-chat"
+    modelName: "deepseek-chat",
+    securityMode: "strict"
   }
 ];
 
@@ -108,5 +110,63 @@ describe("applySlashCommand", () => {
     }
     expect(result.message).toContain("session-a");
     expect(result.message).toContain("/session <id>");
+  });
+
+  test("switches session security mode", () => {
+    const result = applySlashCommand({
+      input: "/security trusted",
+      config,
+      sessions
+    });
+
+    expect(result).toEqual({
+      type: "set-security",
+      securityMode: "trusted",
+      message: "已切换安全等级：trusted"
+    });
+  });
+
+  test("switches back to original custom security mode", () => {
+    const result = applySlashCommand({
+      input: "/security original",
+      config,
+      sessions
+    });
+
+    expect(result).toEqual({
+      type: "set-security",
+      securityMode: "original",
+      message: "已切换安全等级：original"
+    });
+  });
+
+  test("requests editing the session security policy", () => {
+    const result = applySlashCommand({
+      input: "/security edit",
+      config,
+      sessions
+    });
+
+    expect(result).toEqual({
+      type: "edit-security",
+      message: "正在打开当前 session 的自定义安全配置。"
+    });
+  });
+
+  test("lists security modes", () => {
+    const result = applySlashCommand({
+      input: "/security",
+      config,
+      sessions
+    });
+
+    expect(result.type).toBe("info");
+    if (result.type !== "info") {
+      throw new Error("expected info result");
+    }
+    expect(result.message).toContain("strict");
+    expect(result.message).toContain("balanced");
+    expect(result.message).toContain("trusted");
+    expect(result.message).toContain("original");
   });
 });

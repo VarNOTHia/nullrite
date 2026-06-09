@@ -1,6 +1,13 @@
 import { basename } from "node:path";
-import type { PermissionDecision, ToolDefinition } from "../types.js";
-import { isSensitiveWorkspacePath, resolveExistingWorkspacePath } from "./workspace-paths.js";
+import type { PermissionDecision, SecurityMode, ToolDefinition } from "../types.js";
+import {
+  isProtectedMutationPath,
+  isSensitiveWorkspacePath,
+  looksLikeSystemPath,
+  resolveExistingWorkspacePath,
+  resolveWorkspacePath,
+  resolveWritableWorkspacePath
+} from "./workspace-paths.js";
 
 interface PermissionEngineOptions {
   workspaceRoot: string;
@@ -9,14 +16,18 @@ interface PermissionEngineOptions {
 export class PermissionEngine {
   constructor(private readonly options: PermissionEngineOptions) {}
 
-  decide(tool: ToolDefinition, args: Record<string, unknown>): PermissionDecision {
+  decide(tool: ToolDefinition, args: Record<string, unknown>, securityMode: SecurityMode = "strict"): PermissionDecision {
     switch (tool.name) {
       case "list_files":
       case "read_file":
       case "search_files":
         return this.decideFileTool(tool.name, args);
+      case "write_file":
+      case "edit_file":
+      case "delete_path":
+        return this.decideMutationTool(tool.name, args, securityMode);
       case "command_eval":
-        return this.decideCommand(args);
+        return this.decideCommand(args, securityMode);
       default:
         return {
           action: tool.safetyLevel === "S0" ? "allow" : "ask",
@@ -51,7 +62,77 @@ export class PermissionEngine {
     }
   }
 
-  private decideCommand(args: Record<string, unknown>): PermissionDecision {
+  private decideMutationTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    securityMode: SecurityMode
+  ): PermissionDecision {
+    const path = typeof args.path === "string" ? args.path : "";
+    if (!path) {
+      return {
+        action: "deny",
+        safetyLevel: "S4",
+        reason: `${toolName}.path is required`
+      };
+    }
+    if (looksLikeSystemPath(path)) {
+      return {
+        action: "deny",
+        safetyLevel: "S4",
+        reason: `System path is outside the writable workspace: ${path}`
+      };
+    }
+
+    try {
+      const lexical = resolveWorkspacePath(this.options.workspaceRoot, path);
+      if (isProtectedMutationPath(lexical.relativePath)) {
+        return {
+          action: "ask",
+          safetyLevel: "S4",
+          reason: `Protected target requires explicit review: ${lexical.relativePath}`
+        };
+      }
+      const resolved =
+        toolName === "write_file"
+          ? resolveWritableWorkspacePath(this.options.workspaceRoot, path)
+          : resolveExistingWorkspacePath(this.options.workspaceRoot, path);
+      if (isProtectedMutationPath(resolved.relativePath)) {
+        return {
+          action: "ask",
+          safetyLevel: "S4",
+          reason: `Protected target requires explicit review: ${resolved.relativePath}`
+        };
+      }
+
+      if (securityMode === "strict") {
+        return {
+          action: "ask",
+          safetyLevel: toolName === "delete_path" ? "S4" : "S3",
+          reason: `${toolName} modifies workspace content`
+        };
+      }
+      if (securityMode === "balanced" && toolName === "delete_path") {
+        return {
+          action: "ask",
+          safetyLevel: "S4",
+          reason: "delete_path moves content to trash and requires review in balanced mode"
+        };
+      }
+      return {
+        action: "allow",
+        safetyLevel: toolName === "delete_path" ? "S4" : "S3",
+        reason: `${securityMode} mode allows ordinary workspace ${toolName}`
+      };
+    } catch (error) {
+      return {
+        action: "deny",
+        safetyLevel: "S4",
+        reason: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  private decideCommand(args: Record<string, unknown>, securityMode: SecurityMode): PermissionDecision {
     if (args.shell === true) {
       return {
         action: "deny",
@@ -82,11 +163,20 @@ export class PermissionEngine {
       }
     }
 
+    const mutationRedirect = commandMutationRedirect(command, commandArgs);
+    if (mutationRedirect) {
+      return {
+        action: "deny",
+        safetyLevel: "S4",
+        reason: mutationRedirect
+      };
+    }
+
     if (isDangerousCommand(command, commandArgs)) {
       return {
         action: "deny",
         safetyLevel: "S4",
-        reason: `Command is too risky for Sprint 2: ${command}`
+        reason: `Command is too risky for Sprint 3: ${command}`
       };
     }
 
@@ -99,9 +189,12 @@ export class PermissionEngine {
     }
 
     return {
-      action: "ask",
+      action: securityMode === "trusted" ? "allow" : "ask",
       safetyLevel: "S3",
-      reason: "Command may execute code or change local state"
+      reason:
+        securityMode === "trusted"
+          ? "trusted mode allows ordinary command_eval commands"
+          : "Command may execute code or change local state"
     };
   }
 }
@@ -151,4 +244,33 @@ function isDangerousCommand(command: string, args: string[]): boolean {
     return true;
   }
   return false;
+}
+
+function commandMutationRedirect(command: string, args: string[]): string | undefined {
+  const executable = basename(command);
+  if (["rm", "rmdir"].includes(executable)) {
+    return "Use delete_path instead of command_eval for deletion.";
+  }
+  if (["touch", "tee", "truncate"].includes(executable)) {
+    return "Use write_file instead of command_eval for file writes.";
+  }
+  if (["mv", "cp", "mkdir"].includes(executable)) {
+    return "Use write_file or delete_path instead of command_eval for filesystem mutations.";
+  }
+  if (executable === "sed" && args.includes("-i")) {
+    return "Use edit_file instead of command_eval for in-place edits.";
+  }
+  if (executable === "perl" && args.some((arg) => arg.startsWith("-p") && arg.includes("i"))) {
+    return "Use edit_file instead of command_eval for in-place edits.";
+  }
+  if (executable === "git" && args[0] === "clean") {
+    return "Use delete_path instead of command_eval for deletion.";
+  }
+  if (executable === "git" && args[0] === "checkout" && args.includes("--")) {
+    return "Use edit_file or write_file instead of command_eval for file mutation.";
+  }
+  if (executable === "git" && args[0] === "reset" && args.includes("--hard")) {
+    return "Use edit_file, write_file, or delete_path instead of command_eval for workspace mutation.";
+  }
+  return undefined;
 }

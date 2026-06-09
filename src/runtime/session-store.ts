@@ -6,8 +6,10 @@ import type {
   ChatMessage,
   NewSessionInput,
   ReasoningEffort,
+  SecurityMode,
   Session,
   SessionEvent,
+  SessionSecurityPolicy,
   SessionSummary
 } from "./types.js";
 
@@ -23,6 +25,7 @@ export class FileSessionStore {
       updatedAt: now,
       modelName: input.modelName,
       reasoningEffort: input.reasoningEffort,
+      securityMode: input.securityMode ?? "strict",
       messages: [],
       events: []
     };
@@ -33,7 +36,7 @@ export class FileSessionStore {
   async getSession(id: string): Promise<Session> {
     assertSessionId(id);
     const raw = await readFile(this.sessionPath(id), "utf8");
-    return JSON.parse(raw) as Session;
+    return normalizeSession(JSON.parse(raw) as Session);
   }
 
   async listSessions(): Promise<SessionSummary[]> {
@@ -105,6 +108,54 @@ export class FileSessionStore {
     return session;
   }
 
+  async updateSessionSecurityMode(id: string, securityMode: SecurityMode): Promise<Session> {
+    const session = await this.getSession(id);
+    session.securityMode = securityMode;
+    session.updatedAt = new Date().toISOString();
+    await this.writeSession(session);
+    return session;
+  }
+
+  async trustToolCall(id: string, input: { toolName: string; target: string }): Promise<Session> {
+    const session = await this.updateSessionSecurityMode(id, "original");
+    const policy = await this.readSessionSecurityPolicy(id);
+    const exists = policy.trustedTools.some(
+      (rule) => rule.toolName === input.toolName && rule.target === input.target
+    );
+    if (!exists) {
+      policy.trustedTools.push({ toolName: input.toolName, target: input.target });
+    }
+    await this.writeSessionSecurityPolicy(id, policy);
+    return session;
+  }
+
+  async readSessionSecurityPolicy(id: string): Promise<SessionSecurityPolicy> {
+    assertSessionId(id);
+    try {
+      const raw = await readFile(this.securityPolicyPath(id), "utf8");
+      const parsed = JSON.parse(raw) as Partial<SessionSecurityPolicy>;
+      return {
+        trustedTools: Array.isArray(parsed.trustedTools)
+          ? parsed.trustedTools.filter(isTrustedToolRule)
+          : []
+      };
+    } catch {
+      return { trustedTools: [] };
+    }
+  }
+
+  async ensureSessionSecurityPolicy(id: string): Promise<string> {
+    assertSessionId(id);
+    const policy = await this.readSessionSecurityPolicy(id);
+    await this.writeSessionSecurityPolicy(id, policy);
+    return this.securityPolicyPath(id);
+  }
+
+  securityPolicyPath(id: string): string {
+    assertSessionId(id);
+    return join(this.sessionDir(id), "security-policy.json");
+  }
+
   async writeSession(session: Session): Promise<void> {
     const sessionDir = this.sessionDir(session.id);
     await mkdir(sessionDir, { recursive: true });
@@ -119,17 +170,41 @@ export class FileSessionStore {
   private sessionPath(id: string): string {
     return join(this.sessionDir(id), "session.json");
   }
+
+  private async writeSessionSecurityPolicy(id: string, policy: SessionSecurityPolicy): Promise<void> {
+    await mkdir(this.sessionDir(id), { recursive: true });
+    await writeFile(this.securityPolicyPath(id), `${JSON.stringify(policy, null, 2)}\n`, "utf8");
+  }
+}
+
+function isTrustedToolRule(value: unknown): value is { toolName: string; target: string } {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    typeof (value as { toolName?: unknown }).toolName === "string" &&
+    typeof (value as { target?: unknown }).target === "string"
+  );
 }
 
 function toSummary(session: Session): SessionSummary {
+  const normalized = normalizeSession(session);
   return {
-    id: session.id,
-    title: session.title,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    messageCount: session.messages.length,
-    modelName: session.modelName,
-    reasoningEffort: session.reasoningEffort
+    id: normalized.id,
+    title: normalized.title,
+    createdAt: normalized.createdAt,
+    updatedAt: normalized.updatedAt,
+    messageCount: normalized.messages.length,
+    modelName: normalized.modelName,
+    reasoningEffort: normalized.reasoningEffort,
+    securityMode: normalized.securityMode
+  };
+}
+
+function normalizeSession(session: Session): Session {
+  return {
+    ...session,
+    securityMode: session.securityMode ?? "strict",
+    events: session.events ?? []
   };
 }
 

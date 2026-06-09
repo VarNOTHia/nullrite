@@ -164,7 +164,7 @@ describe("ChatRuntime", () => {
       content: "运行测试",
       approveToolCall: async (request) => {
         approvalRequests.push(request);
-        return { approved: false };
+        return { action: "deny" };
       }
     })) {
       events.push(event);
@@ -180,6 +180,63 @@ describe("ChatRuntime", () => {
       ["permission_decided", "deny"]
     ]);
     expect(JSON.stringify(messagesByCall[1])).toContain("Permission denied for command_eval");
+  });
+
+  test("trusts a tool call by writing an original session policy", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    await writeFile(join(workspaceRoot, "note.md"), "remove me", "utf8");
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name, securityMode: "strict" });
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+    const approvalRequests: unknown[] = [];
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: registry,
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      streamChat: async function* (input) {
+        if (input.messages.some((message) => message.role === "tool")) {
+          yield { type: "content_delta", content: "已移入回收站。" };
+          yield {
+            type: "assistant_message",
+            message: { role: "assistant", content: "已移入回收站。", toolCalls: [] }
+          };
+          return;
+        }
+        yield {
+          type: "assistant_message",
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "call_1", name: "delete_path", arguments: { path: "note.md" } }]
+          }
+        };
+      }
+    });
+
+    for await (const _event of runtime.sendMessage({
+      sessionId: session.id,
+      content: "删除 note.md",
+      approveToolCall: async (request) => {
+        approvalRequests.push(request);
+        return { action: "trust" };
+      }
+    })) {
+      // Drain events.
+    }
+
+    expect(approvalRequests).toEqual([
+      expect.objectContaining({
+        toolName: "delete_path",
+        preview: expect.arrayContaining([expect.objectContaining({ kind: "remove", text: "delete note.md" })])
+      })
+    ]);
+    expect((await store.getSession(session.id)).securityMode).toBe("original");
+    expect(await store.readSessionSecurityPolicy(session.id)).toEqual({
+      trustedTools: [{ toolName: "delete_path", target: "note.md" }]
+    });
   });
 
   test("fails closed when tools are configured without a permission engine", async () => {
@@ -233,5 +290,102 @@ describe("ChatRuntime", () => {
       ["tool_call_requested", undefined],
       ["permission_decided", "deny"]
     ]);
+  });
+
+  test("uses session security mode when deciding modifying tool approval", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name, securityMode: "balanced" });
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+    const approvalRequests: unknown[] = [];
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: registry,
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      streamChat: async function* (input) {
+        if (input.messages.some((message) => message.role === "tool")) {
+          yield { type: "content_delta", content: "已写入。" };
+          yield {
+            type: "assistant_message",
+            message: { role: "assistant", content: "已写入。", toolCalls: [] }
+          };
+          return;
+        }
+        yield {
+          type: "assistant_message",
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "call_1", name: "write_file", arguments: { path: "hello.txt", content: "hello" } }]
+          }
+        };
+      }
+    });
+
+    const events = [];
+    for await (const event of runtime.sendMessage({
+      sessionId: session.id,
+      content: "写入 hello.txt",
+      approveToolCall: async (request) => {
+        approvalRequests.push(request);
+        return { action: "allow" };
+      }
+    })) {
+      events.push(event);
+    }
+
+    expect(approvalRequests).toEqual([]);
+    expect(events).toContainEqual({ type: "tool_status", toolName: "write_file", progressText: "writing_file..." });
+    expect((await store.getSession(session.id)).events?.find((event) => event.type === "permission_decided")).toMatchObject({
+      permissionAction: "allow"
+    });
+  });
+
+  test("allows original trusted tool calls without asking again", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    await writeFile(join(workspaceRoot, "note.md"), "remove me", "utf8");
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name, securityMode: "original" });
+    await store.trustToolCall(session.id, { toolName: "delete_path", target: "note.md" });
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: createDefaultToolRegistry({ workspaceRoot }),
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      streamChat: async function* (input) {
+        if (input.messages.some((message) => message.role === "tool")) {
+          yield { type: "content_delta", content: "ok" };
+          yield { type: "assistant_message", message: { role: "assistant", content: "ok", toolCalls: [] } };
+          return;
+        }
+        yield {
+          type: "assistant_message",
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "call_1", name: "delete_path", arguments: { path: "note.md" } }]
+          }
+        };
+      }
+    });
+
+    const approvalRequests: unknown[] = [];
+    for await (const _event of runtime.sendMessage({
+      sessionId: session.id,
+      content: "delete",
+      approveToolCall: async (request) => {
+        approvalRequests.push(request);
+        return { action: "deny" };
+      }
+    })) {
+      // Drain events.
+    }
+
+    expect(approvalRequests).toEqual([]);
   });
 });

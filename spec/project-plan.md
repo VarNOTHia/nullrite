@@ -31,10 +31,13 @@
    - 本 sprint 不做文件编辑、patch、MCP、协议服务或复杂 prompt profile。
 
 3. Sprint 3：编辑工具与更成熟 prompt 策略
-   - 增加 `edit_file`、`write_file`、`apply_patch` 等写入能力。
-   - 为写入、patch 和命令执行扩展更细的 permission rule。
-   - 扩展 prompt profile、任务类型路由和写文件行为约束。
-   - 继续保持 TUI 只做展示和审批，Runtime 拥有权限判断与工具调度。
+   - 已增加 `write_file`、`edit_file`、`delete_path`。
+   - 已实现项目内回收站删除：删除只移动到 `.agent-runtime/trash`。
+   - 已增加 session security mode：`strict`、`balanced`、`trusted`。
+   - 已增加 `original` 自定义安全模式，支持 `trust` 写入 session 级 `security-policy.json`。
+   - 已拦截 `command_eval` 中明显写入、删除、移动和 in-place edit 命令，要求模型使用专用工具。
+   - TUI 已展示当前 workspace 目录和 security mode，并支持彩色 diff 审批预览。
+   - `apply_patch`、diff review UI 和回收站恢复留到后续 sprint。
 
 4. 后续：Runtime 事件化
    - 将模型流式输出抽象成稳定 Runtime event。

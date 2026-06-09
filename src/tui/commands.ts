@@ -1,9 +1,11 @@
-import type { ReasoningEffort, RuntimeConfig, SessionSummary } from "../runtime/types.js";
+import type { ReasoningEffort, RuntimeConfig, SecurityMode, SessionSummary } from "../runtime/types.js";
 
 export type SlashCommandResult =
   | { type: "none" }
   | { type: "info"; message: string }
   | { type: "set-model"; modelName: string; reasoningEffort?: ReasoningEffort; message: string }
+  | { type: "set-security"; securityMode: SecurityMode; message: string }
+  | { type: "edit-security"; message: string }
   | { type: "restore-session"; sessionId: string; message: string }
   | { type: "new-session"; message: string }
   | { type: "exit"; message: string }
@@ -32,9 +34,45 @@ export function applySlashCommand(input: ApplySlashCommandInput): SlashCommandRe
       return handleModelCommand(args, input.config);
     case "/session":
       return handleSessionCommand(args, input.sessions);
+    case "/security":
+      return handleSecurityCommand(args);
     default:
       return { type: "error", message: `未知命令：${command}。输入 /help 查看可用命令。` };
   }
+}
+
+function handleSecurityCommand(args: string[]): SlashCommandResult {
+  if (args.length === 0) {
+    return {
+      type: "info",
+      message: [
+        "可用安全等级：",
+        "- strict：所有修改都需要批准",
+        "- balanced：写入/编辑可自动执行，命令和删除需要审批",
+        "- trusted：普通修改可自动执行，最高风险目标仍需 review",
+        "- original：使用当前 session 的自定义信任规则",
+        "",
+        "用法：/security <strict|balanced|trusted|original> 或 /security edit"
+      ].join("\n")
+    };
+  }
+
+  if (args[0] === "edit") {
+    return {
+      type: "edit-security",
+      message: "正在打开当前 session 的自定义安全配置。"
+    };
+  }
+
+  const mode = args[0] as SecurityMode | undefined;
+  if (!mode || !["strict", "balanced", "trusted", "original"].includes(mode)) {
+    return { type: "error", message: "未知安全等级。可选：strict, balanced, trusted, original" };
+  }
+  return {
+    type: "set-security",
+    securityMode: mode,
+    message: `已切换安全等级：${mode}`
+  };
 }
 
 function handleModelCommand(args: string[], config: RuntimeConfig): SlashCommandResult {
@@ -135,6 +173,9 @@ function helpMessage(): string {
     "- /session：查看 session",
     "- /session <id>：恢复 session",
     "- /session new：创建新 session",
+    "- /security：查看安全等级",
+    "- /security <strict|balanced|trusted|original>：切换当前 session 安全等级",
+    "- /security edit：查看当前 session 自定义安全配置文件",
     "- /exit：退出"
   ].join("\n");
 }

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse } from "@iarna/toml";
 import { config as loadDotEnv } from "dotenv";
-import type { ModelConfig, ReasoningEffort, RuntimeConfig } from "./types.js";
+import type { ModelConfig, ReasoningEffort, RuntimeConfig, SecurityMode } from "./types.js";
 
 interface LoadRuntimeConfigOptions {
   cwd?: string;
@@ -34,6 +34,8 @@ const reasoningEfforts = new Set<ReasoningEffort>([
   "xhigh"
 ]);
 
+const securityModes = new Set<SecurityMode>(["strict", "balanced", "trusted", "original"]);
+
 export async function loadRuntimeConfig(options: LoadRuntimeConfigOptions = {}): Promise<RuntimeConfig> {
   const cwd = options.cwd ?? process.cwd();
   const env = { ...process.env, ...options.env };
@@ -60,14 +62,27 @@ export async function loadRuntimeConfig(options: LoadRuntimeConfigOptions = {}):
   const sessionDir = configuredSessionDir
     ? resolveMaybeRelative(cwd, configuredSessionDir)
     : join(cwd, ".agent-runtime", "sessions");
+  const defaultSecurityMode = normalizeSecurityMode(env.SECURITY_MODE, "SECURITY_MODE");
 
   return {
     cwd,
     sessionDir,
+    defaultSecurityMode,
     defaultModelName,
     defaultModel,
     models
   };
+}
+
+function normalizeSecurityMode(value: unknown, fieldName: string): SecurityMode {
+  if (value === undefined || value === "") {
+    return "strict";
+  }
+  const mode = readRequiredString(value, fieldName) as SecurityMode;
+  if (!securityModes.has(mode)) {
+    throw new Error(`${fieldName} contains unsupported security mode '${mode}'`);
+  }
+  return mode;
 }
 
 function normalizeModelConfig(key: string, input: TomlModel, env: NodeJS.ProcessEnv): ModelConfig {

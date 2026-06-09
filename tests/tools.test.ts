@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { PermissionEngine } from "../src/runtime/tools/permission-engine.js";
@@ -12,6 +12,9 @@ describe("default tools", () => {
       ["list_files", "listing_files..."],
       ["read_file", "reading_file..."],
       ["search_files", "searching_files..."],
+      ["write_file", "writing_file..."],
+      ["edit_file", "editing_file..."],
+      ["delete_path", "moving_to_trash..."],
       ["command_eval", "running_command..."]
     ]);
   });
@@ -79,6 +82,85 @@ describe("default tools", () => {
       action: "deny",
       safetyLevel: "S4"
     });
+    expect(engine.decide(registry.get("command_eval"), { command: "rm", args: ["file.txt"] })).toMatchObject({
+      action: "deny",
+      safetyLevel: "S4",
+      reason: expect.stringContaining("delete_path")
+    });
+    expect(engine.decide(registry.get("command_eval"), { command: "touch", args: ["file.txt"] })).toMatchObject({
+      action: "deny",
+      safetyLevel: "S4",
+      reason: expect.stringContaining("write_file")
+    });
+    expect(engine.decide(registry.get("command_eval"), { command: "sed", args: ["-i", "s/a/b/", "x"] })).toMatchObject({
+      action: "deny",
+      safetyLevel: "S4",
+      reason: expect.stringContaining("edit_file")
+    });
+  });
+
+  test("applies session security modes to modifying tools", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    await writeFile(join(workspaceRoot, "notes.txt"), "hello", "utf8");
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+    const engine = new PermissionEngine({ workspaceRoot });
+
+    expect(engine.decide(registry.get("write_file"), { path: "notes.txt", content: "hello" }, "strict")).toMatchObject({
+      action: "ask",
+      safetyLevel: "S3"
+    });
+    expect(engine.decide(registry.get("write_file"), { path: "notes.txt", content: "hello" }, "balanced")).toMatchObject({
+      action: "allow",
+      safetyLevel: "S3"
+    });
+    expect(engine.decide(registry.get("delete_path"), { path: "notes.txt" }, "trusted")).toMatchObject({
+      action: "allow",
+      safetyLevel: "S4"
+    });
+    expect(engine.decide(registry.get("delete_path"), { path: ".env" }, "trusted")).toMatchObject({
+      action: "ask",
+      safetyLevel: "S4"
+    });
+    expect(engine.decide(registry.get("write_file"), { path: resolve(workspaceRoot, "..", "outside.txt") }, "trusted")).toMatchObject({
+      action: "deny",
+      safetyLevel: "S4"
+    });
+  });
+
+  test("writes edits and moves deleted paths to project trash", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    const trashRoot = join(workspaceRoot, ".agent-runtime", "trash");
+    await mkdir(workspaceRoot, { recursive: true });
+
+    const registry = createDefaultToolRegistry({ workspaceRoot, trashRoot });
+    const writeResult = await registry
+      .get("write_file")
+      .execute({ path: "notes/hello.txt", content: "hello world\n" });
+    const editResult = await registry
+      .get("edit_file")
+      .execute({ path: "notes/hello.txt", oldString: "world", newString: "runtime" });
+    const deleteResult = await registry.get("delete_path").execute({ path: "notes/hello.txt" });
+
+    expect(JSON.parse(writeResult.content)).toMatchObject({ path: "notes/hello.txt", bytes: 12 });
+    expect(JSON.parse(editResult.content)).toMatchObject({ path: "notes/hello.txt", replacements: 1 });
+    expect(await readFile(join(trashRoot, (await readdir(trashRoot))[0]!), "utf8")).toBe("hello runtime\n");
+    expect(JSON.parse(deleteResult.content)).toMatchObject({
+      path: "notes/hello.txt",
+      trashPath: expect.stringContaining(".agent-runtime/trash")
+    });
+  });
+
+  test("refuses to edit when the old content is not found", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    await writeFile(join(workspaceRoot, "hello.txt"), "hello\n", "utf8");
+
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+
+    await expect(
+      registry.get("edit_file").execute({ path: "hello.txt", oldString: "missing", newString: "runtime" })
+    ).rejects.toThrow("oldString was not found");
   });
 
   test("denies symlinks that escape the real workspace", async () => {

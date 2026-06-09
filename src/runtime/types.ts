@@ -6,6 +6,17 @@ export type SafetyLevel = "S0" | "S1" | "S2" | "S3" | "S4";
 
 export type PermissionAction = "allow" | "ask" | "deny";
 
+export type SecurityMode = "strict" | "balanced" | "trusted" | "original";
+
+export type ApprovalAction = "allow" | "deny" | "trust";
+
+export type DiffPreviewKind = "add" | "remove" | "context";
+
+export interface DiffPreviewLine {
+  kind: DiffPreviewKind;
+  text: string;
+}
+
 export interface PermissionDecision {
   action: PermissionAction;
   safetyLevel: SafetyLevel;
@@ -93,6 +104,15 @@ export interface SessionEvent {
   summary?: string;
 }
 
+export interface TrustedToolRule {
+  toolName: string;
+  target: string;
+}
+
+export interface SessionSecurityPolicy {
+  trustedTools: TrustedToolRule[];
+}
+
 export type AppendSessionEventInput = Omit<SessionEvent, "id" | "createdAt">;
 
 export interface ChatMessage {
@@ -119,6 +139,7 @@ export interface ModelConfig {
 export interface RuntimeConfig {
   cwd: string;
   sessionDir: string;
+  defaultSecurityMode: SecurityMode;
   defaultModelName: string;
   defaultModel: ModelConfig;
   models: Record<string, ModelConfig>;
@@ -131,6 +152,7 @@ export interface Session {
   updatedAt: string;
   modelName: string;
   reasoningEffort?: ReasoningEffort;
+  securityMode: SecurityMode;
   messages: ChatMessage[];
   events?: SessionEvent[];
 }
@@ -143,11 +165,13 @@ export interface SessionSummary {
   messageCount: number;
   modelName: string;
   reasoningEffort?: ReasoningEffort;
+  securityMode: SecurityMode;
 }
 
 export interface NewSessionInput {
   modelName: string;
   reasoningEffort?: ReasoningEffort;
+  securityMode?: SecurityMode;
 }
 
 export interface AppendMessageInput {

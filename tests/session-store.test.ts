@@ -10,7 +10,8 @@ describe("FileSessionStore", () => {
 
     const session = await store.createSession({
       modelName: "deepseek-chat",
-      reasoningEffort: undefined
+      reasoningEffort: undefined,
+      securityMode: "strict"
     });
     await store.appendMessage(session.id, {
       role: "user",
@@ -26,6 +27,7 @@ describe("FileSessionStore", () => {
 
     expect(loaded.messages.map((message) => message.content)).toEqual(["你好", "你好，我在。"]);
     expect(JSON.parse(raw).id).toBe(session.id);
+    expect(loaded.securityMode).toBe("strict");
   });
 
   test("lists sessions by updated time descending and restores settings", async () => {
@@ -45,5 +47,34 @@ describe("FileSessionStore", () => {
     expect(sessions[1]?.id).toBe(first.id);
     expect(sessions[0]?.modelName).toBe("deepseek-reasoner");
     expect(sessions[0]?.reasoningEffort).toBe("high");
+    expect(sessions[0]?.securityMode).toBe("strict");
+  });
+
+  test("updates session security mode", async () => {
+    const rootDir = join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions");
+    const store = new FileSessionStore(rootDir);
+    const session = await store.createSession({ modelName: "deepseek-chat" });
+
+    const updated = await store.updateSessionSecurityMode(session.id, "trusted");
+
+    expect(updated.securityMode).toBe("trusted");
+    expect((await store.getSession(session.id)).securityMode).toBe("trusted");
+  });
+
+  test("persists custom trusted tool rules in a session security policy file", async () => {
+    const rootDir = join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions");
+    const store = new FileSessionStore(rootDir);
+    const session = await store.createSession({ modelName: "deepseek-chat" });
+
+    const updated = await store.trustToolCall(session.id, {
+      toolName: "delete_path",
+      target: "notes.md"
+    });
+
+    expect(updated.securityMode).toBe("original");
+    expect(await store.readSessionSecurityPolicy(session.id)).toEqual({
+      trustedTools: [{ toolName: "delete_path", target: "notes.md" }]
+    });
+    expect(store.securityPolicyPath(session.id)).toBe(join(rootDir, session.id, "security-policy.json"));
   });
 });
