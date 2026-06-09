@@ -1,0 +1,6 @@
+node_modules/
+.env
+.agent-runtime/
+.tmp/
+coverage/
+dist/
