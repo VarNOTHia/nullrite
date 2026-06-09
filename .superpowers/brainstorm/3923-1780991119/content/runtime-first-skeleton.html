@@ -1,0 +1,72 @@
+<h2>Agent Runtime MVP Architecture</h2>
+<p class="subtitle">Current direction: Coding Agent first, Runtime-first protocol, TUI as the first test client.</p>
+
+<div class="mockup">
+  <div class="mockup-header">Runtime-first boundary sketch</div>
+  <div class="mockup-body">
+    <div style="display:grid;gap:18px">
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+        <div style="border:1px solid #d8dee8;border-radius:8px;padding:14px;background:#fff">
+          <div class="label">Client 1</div>
+          <h3 style="margin:6px 0 8px">TUI MVP</h3>
+          <p style="margin:0">Terminal conversation, approvals, live events, diff/test visibility.</p>
+        </div>
+        <div style="border:1px dashed #bac5d6;border-radius:8px;padding:14px;background:#fbfcff">
+          <div class="label">Client 2</div>
+          <h3 style="margin:6px 0 8px">Future Web UI</h3>
+          <p style="margin:0">Reusable in your separate web product through the same protocol.</p>
+        </div>
+        <div style="border:1px dashed #bac5d6;border-radius:8px;padding:14px;background:#fbfcff">
+          <div class="label">Client 3</div>
+          <h3 style="margin:6px 0 8px">Future Automation</h3>
+          <p style="margin:0">CI, scheduled tasks, IDE plugins, or API-triggered sessions.</p>
+        </div>
+      </div>
+
+      <div style="text-align:center;color:#667085;font-weight:600">Session / Event / Tool / Permission Protocol</div>
+
+      <div style="border:2px solid #305f9f;border-radius:8px;padding:16px;background:#f8fbff">
+        <div class="label">Core</div>
+        <h3 style="margin:6px 0 10px">Agent Runtime</h3>
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Session Manager</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Agent Loop</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Context Builder</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Event Bus</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Tool Registry</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Permission Gate</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Checkpoint Store</div>
+          <div style="border:1px solid #c9d8ef;border-radius:6px;padding:10px;background:white">Model Gateway</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
+        <div style="border:1px solid #dad7c8;border-radius:8px;padding:12px;background:#fffdf7">
+          <div class="label">Tool</div>
+          <strong>Filesystem</strong>
+          <p style="margin:6px 0 0">read, write, search, patch</p>
+        </div>
+        <div style="border:1px solid #dad7c8;border-radius:8px;padding:12px;background:#fffdf7">
+          <div class="label">Tool</div>
+          <strong>Shell</strong>
+          <p style="margin:6px 0 0">commands, tests, logs</p>
+        </div>
+        <div style="border:1px solid #dad7c8;border-radius:8px;padding:12px;background:#fffdf7">
+          <div class="label">Tool</div>
+          <strong>Git</strong>
+          <p style="margin:6px 0 0">status, diff, branch</p>
+        </div>
+        <div style="border:1px solid #dad7c8;border-radius:8px;padding:12px;background:#fffdf7">
+          <div class="label">Later</div>
+          <strong>MCP / Web / Business Tools</strong>
+          <p style="margin:6px 0 0">added through adapters</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h3>Next decision</h3>
+  <p>We need to choose the runtime process boundary before locking the architecture: embedded SDK, local server, or both.</p>
+</div>

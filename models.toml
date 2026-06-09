@@ -1,0 +1,19 @@
+default_model = "deepseek-chat"
+
+[models.deepseek-chat]
+name = "deepseek-chat"
+display_name = "DeepSeek Chat"
+api_model = "deepseek-chat"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+supports_reasoning_effort = false
+
+[models.deepseek-reasoner]
+name = "deepseek-reasoner"
+display_name = "DeepSeek Reasoner"
+api_model = "deepseek-reasoner"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+supports_reasoning_effort = true
+reasoning_efforts = ["low", "medium", "high"]
+default_reasoning_effort = "medium"

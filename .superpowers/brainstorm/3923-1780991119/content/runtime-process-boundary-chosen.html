@@ -1,0 +1,60 @@
+<h2 style="color:#f8fafc">Decision Locked: Dual Entry, One Core</h2>
+<p class="subtitle" style="color:#cbd5e1">The SDK owns runtime behavior. The server owns protocol exposure. The TUI proves the protocol.</p>
+
+<div style="display:grid;gap:18px;color:#111827">
+  <div style="background:#0f172a;border:1px solid #475569;border-radius:10px;padding:20px">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div style="background:#e0f2fe;border:2px solid #38bdf8;border-radius:8px;padding:16px;color:#082f49">
+        <div style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#0369a1">First client</div>
+        <h3 style="margin:8px 0;color:#082f49;font-size:24px">TUI</h3>
+        <p style="margin:0;color:#164e63;line-height:1.45">Connects over the public runtime protocol. It does not call agent internals.</p>
+      </div>
+
+      <div style="background:#fef3c7;border:2px dashed #f59e0b;border-radius:8px;padding:16px;color:#451a03">
+        <div style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#92400e">Future client</div>
+        <h3 style="margin:8px 0;color:#451a03;font-size:24px">Web Product</h3>
+        <p style="margin:0;color:#78350f;line-height:1.45">Reuses the same protocol later, with auth, tenancy, and production storage added.</p>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:14px;margin:18px 0;color:#e2e8f0">
+      <div style="height:2px;background:#64748b"></div>
+      <div style="padding:8px 14px;border-radius:999px;background:#334155;color:#f8fafc;font-weight:800">
+        Runtime Protocol
+      </div>
+      <div style="height:2px;background:#64748b"></div>
+    </div>
+
+    <div style="background:#dbeafe;border:3px solid #60a5fa;border-radius:10px;padding:18px;color:#1e3a8a">
+      <div style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#1d4ed8">Process boundary</div>
+      <h3 style="margin:8px 0 12px;color:#0f172a;font-size:24px">agent-runtime serve</h3>
+      <p style="margin:0 0 12px;color:#1e3a8a;line-height:1.45">A local service wraps the SDK and exposes sessions, event streams, tool calls, approvals, and artifacts.</p>
+
+      <div style="background:#f8fafc;border:2px solid #2563eb;border-radius:8px;padding:16px;color:#111827">
+        <div style="font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#1d4ed8">Reusable core package</div>
+        <h3 style="margin:8px 0 12px;color:#0f172a;font-size:24px">Agent Runtime SDK</h3>
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:10px">
+          <div style="border:1px solid #93c5fd;border-radius:7px;padding:12px;background:#eff6ff;color:#1e3a8a;font-weight:700">Session</div>
+          <div style="border:1px solid #93c5fd;border-radius:7px;padding:12px;background:#eff6ff;color:#1e3a8a;font-weight:700">Agent Loop</div>
+          <div style="border:1px solid #93c5fd;border-radius:7px;padding:12px;background:#eff6ff;color:#1e3a8a;font-weight:700">Tools</div>
+          <div style="border:1px solid #93c5fd;border-radius:7px;padding:12px;background:#eff6ff;color:#1e3a8a;font-weight:700">Permissions</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:18px;display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:14px">
+      <div style="background:#fff7ed;border:2px solid #fb923c;border-radius:8px;padding:14px;color:#431407">
+        <strong>Local workspace</strong>
+        <p style="margin:6px 0 0;color:#7c2d12">Initial execution target for Coding Agent MVP.</p>
+      </div>
+      <div style="background:#f5f3ff;border:2px solid #8b5cf6;border-radius:8px;padding:14px;color:#2e1065">
+        <strong>Tool adapters</strong>
+        <p style="margin:6px 0 0;color:#4c1d95">Filesystem, shell, git first. MCP later.</p>
+      </div>
+      <div style="background:#ecfdf5;border:2px solid #10b981;border-radius:8px;padding:14px;color:#022c22">
+        <strong>Production path</strong>
+        <p style="margin:6px 0 0;color:#064e3b">Cloud runner can implement the same execution interface later.</p>
+      </div>
+    </div>
+  </div>
+</div>
