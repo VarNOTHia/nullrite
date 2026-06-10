@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { applySlashCommand } from "../src/tui/commands.js";
 import type { RuntimeConfig, SessionSummary } from "../src/runtime/types.js";
+import { defaultAgentLoopBudget } from "../src/runtime/loops/agent-loop.js";
 
 const config: RuntimeConfig = {
   cwd: "/project",
   sessionDir: "/project/.agent-runtime/sessions",
   defaultSecurityMode: "strict",
+  loopBudget: defaultAgentLoopBudget,
   defaultModelName: "deepseek-chat",
   defaultModel: {
     name: "deepseek-chat",

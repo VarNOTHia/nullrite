@@ -9,6 +9,45 @@
 - “最宽松”安全等级不是关闭安全系统。它只允许普通 workspace 内修改自动执行；`.env`、`.git`、workspace 外路径、系统目录和 shell 绕过仍必须强制 review 或拒绝。
 - 删除不做物理删除。`delete_path` 只移动到项目内 `.agent-runtime/trash/<timestamp>-<name>`，后续 sprint 再做恢复、清空和审计 UI。
 
+## 架构图
+
+```mermaid
+flowchart TD
+  user["用户输入 / TUI"]
+  runtime["ChatRuntime\n会话、模型、工具循环"]
+  model["OpenAI-compatible Model\n返回文本或 tool_calls"]
+  registry["Tool Registry\n语义工具定义"]
+  permission["Permission Engine\nsecurity mode + path/command 风险判断"]
+  approval["TUI Review\nallow / deny / trust + diff preview"]
+  policy["Session security-policy.json\noriginal 自定义信任规则"]
+  tools["修改工具\nwrite_file / edit_file / delete_path"]
+  command["command_eval\n受控命令执行"]
+  workspace["Workspace Files\n普通文件修改"]
+  trash[".agent-runtime/trash\n回收站删除"]
+  session["Session Store\nmessages + events"]
+
+  user --> runtime
+  runtime --> model
+  model -- tool_calls --> runtime
+  runtime --> registry
+  registry --> permission
+  permission -- allow --> tools
+  permission -- ask --> approval
+  approval -- allow --> tools
+  approval -- trust --> policy
+  policy -- original allow --> permission
+  permission -- deny --> runtime
+  registry --> command
+  command -- 修改/删除命令 --> permission
+  tools -- write/edit --> workspace
+  tools -- delete_path --> trash
+  runtime --> session
+  tools -- tool result observation --> runtime
+  runtime -- final answer --> user
+```
+
+这张图强调 Sprint 3 的关键边界：模型不能直接修改文件，也不能通过 `command_eval` 绕过修改工具。所有写入、编辑、删除都必须经过 Tool Registry、Permission Engine 和必要时的 TUI Review。
+
 ## 新增工具
 
 | Tool | 用途 | 默认等级 | 展示文案 |

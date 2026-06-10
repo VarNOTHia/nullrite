@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse } from "@iarna/toml";
 import { config as loadDotEnv } from "dotenv";
-import type { ModelConfig, ReasoningEffort, RuntimeConfig, SecurityMode } from "./types.js";
+import type { AgentLoopBudget, ModelConfig, ReasoningEffort, RuntimeConfig, SecurityMode } from "./types.js";
+import { defaultAgentLoopBudget } from "./loops/agent-loop.js";
 
 interface LoadRuntimeConfigOptions {
   cwd?: string;
@@ -63,14 +64,40 @@ export async function loadRuntimeConfig(options: LoadRuntimeConfigOptions = {}):
     ? resolveMaybeRelative(cwd, configuredSessionDir)
     : join(cwd, ".agent-runtime", "sessions");
   const defaultSecurityMode = normalizeSecurityMode(env.SECURITY_MODE, "SECURITY_MODE");
+  const loopBudget = normalizeLoopBudget(env);
 
   return {
     cwd,
     sessionDir,
     defaultSecurityMode,
+    loopBudget,
     defaultModelName,
     defaultModel,
     models
+  };
+}
+
+function normalizeLoopBudget(env: NodeJS.ProcessEnv): AgentLoopBudget {
+  return {
+    maxRounds: readOptionalPositiveInteger(env.AGENT_MAX_ROUNDS, "AGENT_MAX_ROUNDS") ?? defaultAgentLoopBudget.maxRounds,
+    maxToolCalls:
+      readOptionalPositiveInteger(env.AGENT_MAX_TOOL_CALLS, "AGENT_MAX_TOOL_CALLS") ??
+      defaultAgentLoopBudget.maxToolCalls,
+    maxDurationMs:
+      readOptionalPositiveInteger(env.AGENT_MAX_DURATION_MS, "AGENT_MAX_DURATION_MS") ??
+      defaultAgentLoopBudget.maxDurationMs,
+    modelIdleTimeoutMs:
+      readOptionalPositiveInteger(env.AGENT_MODEL_IDLE_TIMEOUT_MS, "AGENT_MODEL_IDLE_TIMEOUT_MS") ??
+      defaultAgentLoopBudget.modelIdleTimeoutMs,
+    maxConsecutiveRepeatedToolCalls:
+      readOptionalPositiveInteger(env.AGENT_MAX_REPEATED_TOOL_CALLS, "AGENT_MAX_REPEATED_TOOL_CALLS") ??
+      defaultAgentLoopBudget.maxConsecutiveRepeatedToolCalls,
+    maxConsecutiveToolErrors:
+      readOptionalPositiveInteger(env.AGENT_MAX_TOOL_ERRORS, "AGENT_MAX_TOOL_ERRORS") ??
+      defaultAgentLoopBudget.maxConsecutiveToolErrors,
+    maxNoProgressRounds:
+      readOptionalPositiveInteger(env.AGENT_MAX_NO_PROGRESS_ROUNDS, "AGENT_MAX_NO_PROGRESS_ROUNDS") ??
+      defaultAgentLoopBudget.maxNoProgressRounds
   };
 }
 
@@ -148,6 +175,18 @@ function readRequiredString(value: unknown, fieldName: string): string {
 
 function readOptionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function readOptionalPositiveInteger(value: unknown, fieldName: string): number | undefined {
+  const raw = readOptionalString(value);
+  if (!raw) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${fieldName} must be a positive integer`);
+  }
+  return parsed;
 }
 
 function resolveMaybeRelative(cwd: string, target: string): string {

@@ -29,6 +29,8 @@
 - TUI 层只负责输入、展示、命令交互和用户可见状态。
 - Runtime/Agent 层负责模型调用、流式输出、session 读写和后续工具调度。
 - TUI 不应直接读写 session 文件或直接拼装模型 API 请求。
+- Agent Loop 通过 `AgentLoop` interface 抽象；当前默认实现是 `ToolCallingLoop`，后续 Plan-and-Execute 应复用该底层 loop。
+- Loop 安全不只依赖单一轮次上限；默认使用 `AgentLoopBudget` 和 `LoopGuard` 控制 round、tool call、运行时间、idle、重复调用和连续错误。
 - Sprint 1 不实现 Agent Loop、工具调用、权限审批、MCP、HTTP server 或多客户端协议。
 - 后续复杂任务可以使用多 Agent 拆分，但架构决策和最终交接由主 Agent 收口。
 

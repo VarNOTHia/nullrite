@@ -140,6 +140,9 @@ export function App() {
         if (event.type === "tool_status") {
           setStatus({ kind: "info", message: event.progressText });
         }
+        if (event.type === "loop_status") {
+          setStatus({ kind: "info", message: event.message });
+        }
       }
       setStreamingText("");
       await refreshActiveSession(bundle.runtime, session.id);

@@ -136,10 +136,21 @@ export interface ModelConfig {
   defaultReasoningEffort?: ReasoningEffort;
 }
 
+export interface AgentLoopBudget {
+  maxRounds: number;
+  maxToolCalls: number;
+  maxDurationMs: number;
+  modelIdleTimeoutMs: number;
+  maxConsecutiveRepeatedToolCalls: number;
+  maxConsecutiveToolErrors: number;
+  maxNoProgressRounds: number;
+}
+
 export interface RuntimeConfig {
   cwd: string;
   sessionDir: string;
   defaultSecurityMode: SecurityMode;
+  loopBudget: AgentLoopBudget;
   defaultModelName: string;
   defaultModel: ModelConfig;
   models: Record<string, ModelConfig>;

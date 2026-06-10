@@ -388,4 +388,135 @@ describe("ChatRuntime", () => {
 
     expect(approvalRequests).toEqual([]);
   });
+
+  test("continues normal tool calling beyond the old five round demo limit", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(join(workspaceRoot, "a", "b", "c", "d", "e", "f"), { recursive: true });
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name });
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+    const requestedPaths = [".", "a", "a/b", "a/b/c", "a/b/c/d", "a/b/c/d/e"];
+    let modelCalls = 0;
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: registry,
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      streamChat: async function* () {
+        const path = requestedPaths[modelCalls];
+        modelCalls += 1;
+        if (path) {
+          yield {
+            type: "assistant_message",
+            message: {
+              role: "assistant",
+              content: "",
+              toolCalls: [{ id: `call_${modelCalls}`, name: "list_files", arguments: { path } }]
+            }
+          };
+          return;
+        }
+        yield { type: "content_delta", content: "探索完成。" };
+        yield {
+          type: "assistant_message",
+          message: { role: "assistant", content: "探索完成。", toolCalls: [] }
+        };
+      }
+    });
+
+    const events = await drainRuntime(runtime.sendMessage({ sessionId: session.id, content: "逐层查看目录" }));
+
+    expect(events).toContainEqual({ type: "assistant_delta", content: "探索完成。" });
+    expect(modelCalls).toBe(7);
+  });
+
+  test("stops repeated identical tool calls before the hard round budget", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name });
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: createDefaultToolRegistry({ workspaceRoot }),
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      loopBudget: {
+        maxRounds: 40,
+        maxConsecutiveRepeatedToolCalls: 3
+      },
+      streamChat: async function* () {
+        yield {
+          type: "assistant_message",
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: crypto.randomUUID(), name: "list_files", arguments: { path: "." } }]
+          }
+        };
+      }
+    });
+
+    await expect(drainRuntime(runtime.sendMessage({ sessionId: session.id, content: "一直列目录" }))).rejects.toThrow(
+      "repeated_tool_call"
+    );
+  });
+
+  test("finalizes without tools when the round budget is reached", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name });
+    const toolAvailabilityByCall: Array<unknown> = [];
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: createDefaultToolRegistry({ workspaceRoot }),
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      loopBudget: {
+        maxRounds: 1
+      },
+      streamChat: async function* (input) {
+        toolAvailabilityByCall.push(input.tools);
+        if (toolAvailabilityByCall.length === 1) {
+          yield {
+            type: "assistant_message",
+            message: {
+              role: "assistant",
+              content: "",
+              toolCalls: [{ id: "call_1", name: "list_files", arguments: { path: "." } }]
+            }
+          };
+          return;
+        }
+        expect(input.tools).toBeUndefined();
+        expect(JSON.stringify(input.messages)).toContain("工具调用预算已耗尽");
+        yield { type: "content_delta", content: "已停止并总结。" };
+        yield {
+          type: "assistant_message",
+          message: { role: "assistant", content: "已停止并总结。", toolCalls: [] }
+        };
+      }
+    });
+
+    const events = await drainRuntime(runtime.sendMessage({ sessionId: session.id, content: "列目录后总结" }));
+
+    expect(events).toContainEqual({
+      type: "loop_status",
+      code: "max_rounds_reached",
+      message: expect.stringContaining("工具调用预算已耗尽")
+    });
+    expect(events).toContainEqual({ type: "assistant_delta", content: "已停止并总结。" });
+    expect(toolAvailabilityByCall).toHaveLength(2);
+  });
 });
+
+async function drainRuntime<T>(stream: AsyncGenerator<T>): Promise<T[]> {
+  const events: T[] = [];
+  for await (const event of stream) {
+    events.push(event);
+  }
+  return events;
+}

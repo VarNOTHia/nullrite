@@ -16,6 +16,7 @@ export async function createRuntime(cwd = process.cwd()) {
     models: config.models,
     tools,
     permissionEngine,
+    loopBudget: config.loopBudget,
     streamChat: (input) => client.streamChat(input)
   });
 

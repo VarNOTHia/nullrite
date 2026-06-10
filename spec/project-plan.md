@@ -39,19 +39,26 @@
    - TUI 已展示当前 workspace 目录和 security mode，并支持彩色 diff 审批预览。
    - `apply_patch`、diff review UI 和回收站恢复留到后续 sprint。
 
-4. 后续：Runtime 事件化
-   - 将模型流式输出抽象成稳定 Runtime event。
-   - 区分 message、delta、error、session update 等事件类型。
+4. Sprint 4：Agent Loop 抽象与循环预算
+   - 已将隐含在 `ChatRuntime` 中的工具调用循环抽象为 `AgentLoop` interface。
+   - 已实现 `ToolCallingLoop`，承接当前 ReAct-style tool-calling loop。
+   - 已引入 `AgentLoopBudget` 和 `LoopGuard`，默认 `maxRounds = 40`、`maxToolCalls = 160`。
+   - 已支持重复工具调用、连续错误、最大运行时间和模型 idle timeout 检测。
+   - 已支持预算耗尽后的 finalize-only 总结轮。
 
-5. 后续：工具调用与执行环境
+5. 后续：Runtime 事件化
+   - 将模型流式输出抽象成稳定 Runtime event。
+   - 区分 message、delta、error、session update、loop status 等事件类型。
+
+6. 后续：工具调用与执行环境
    - 增加更完整的 grep、glob、bash 等语义工具。
    - 引入 Execution Environment，避免 Agent Loop 直接依赖 OS API。
 
-6. 后续：权限与审批
+7. 后续：权限与审批
    - 对写文件、执行命令和外部目录访问建立 allow、ask、deny 规则。
    - TUI 只呈现审批请求，Runtime 保留最终权限判断。
 
-7. 后续：协议服务
+8. 后续：协议服务
    - 在 Runtime SDK 之外提供 HTTP/SSE 或 WebSocket 服务。
    - 让 TUI、Web UI 和自动化任务都可以通过公开协议接入。
 
