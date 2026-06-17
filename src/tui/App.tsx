@@ -9,10 +9,12 @@ import {
   formatInputContextLine,
   formatMessageLabel,
   messageBlockSpacing,
+  parseMessageContent,
   uiPalette
 } from "./layout.js";
 import type { RuntimeConfig, Session, SessionSummary } from "../runtime/types.js";
 import type { ChatRuntime, ToolApprovalDecision, ToolApprovalRequest } from "../runtime/chat-runtime.js";
+import type { MessageSpan } from "./layout.js";
 
 interface RuntimeBundle {
   config: RuntimeConfig;
@@ -237,13 +239,13 @@ export function App() {
             <Text color={message.role === "user" ? uiPalette.accent : uiPalette.assistant}>
               {formatMessageLabel(message.role)}
             </Text>
-            <Text color={uiPalette.text}>{message.content}</Text>
+            <MessageContent content={message.content} />
           </Box>
         ))}
         {streamingText ? (
           <Box flexDirection="column" marginBottom={messageBlockSpacing}>
             <Text color={uiPalette.assistant}>{formatMessageLabel("assistant")}</Text>
-            <Text color={uiPalette.text}>{streamingText}</Text>
+            <MessageContent content={streamingText} />
           </Box>
         ) : null}
       </Box>
@@ -275,4 +277,83 @@ export function App() {
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function MessageContent({ content }: { content: string }) {
+  return (
+    <>
+      {parseMessageContent(content).map((line, index) => {
+        const key = `${index}-${line.kind}`;
+        if (line.kind === "blank") {
+          return <Text key={key}> </Text>;
+        }
+        if (line.kind === "heading") {
+          const marker = line.depth && line.depth > 1 ? "▪ " : "■ ";
+          return (
+            <Text key={key} color={uiPalette.heading} bold>
+              {marker}
+              <MessageSpans spans={line.spans} defaultColor={uiPalette.heading} />
+            </Text>
+          );
+        }
+        if (line.kind === "list") {
+          return (
+            <Text key={key}>
+              <Text color={uiPalette.listMarker}>• </Text>
+              <MessageSpans spans={line.spans} defaultColor={uiPalette.text} />
+            </Text>
+          );
+        }
+        if (line.kind === "quote") {
+          return (
+            <Text key={key}>
+              <Text color={uiPalette.quote}>│ </Text>
+              <MessageSpans spans={line.spans} defaultColor={uiPalette.quote} />
+            </Text>
+          );
+        }
+        if (line.kind === "code") {
+          return (
+            <Text key={key}>
+              <Text color={uiPalette.codeBorder}>│ </Text>
+              <Text color={uiPalette.code}>{line.spans.map((span) => span.text).join("")}</Text>
+            </Text>
+          );
+        }
+        return (
+          <Text key={key}>
+            <MessageSpans spans={line.spans} defaultColor={uiPalette.text} />
+          </Text>
+        );
+      })}
+    </>
+  );
+}
+
+function MessageSpans({ spans, defaultColor }: { spans: MessageSpan[]; defaultColor: string }) {
+  return (
+    <>
+      {spans.map((span, index) => {
+        if (span.kind === "inlineCode") {
+          return (
+            <Text key={`${index}-${span.text}`} color={uiPalette.inlineCode}>
+              `{span.text}`
+            </Text>
+          );
+        }
+        if (span.kind === "bold") {
+          return (
+            <Text key={`${index}-${span.text}`} color={defaultColor} bold>
+              {span.text}
+            </Text>
+          );
+        }
+        return (
+          <Text key={`${index}-${span.text}`} color={defaultColor}>
+            {span.text}
+          </Text>
+        );
+      })}
+    </>
+  );
 }

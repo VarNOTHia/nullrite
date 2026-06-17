@@ -6,6 +6,7 @@ import {
   formatInputContextLine,
   formatMessageLabel,
   formatStatusLine,
+  parseMessageContent,
   messageBlockSpacing,
   uiPalette
 } from "../src/tui/layout.js";
@@ -63,8 +64,10 @@ describe("tui layout helpers", () => {
   });
 
   test("keeps the UI palette restrained and project-neutral", () => {
-    expect(uiPalette.accent).toBe("#d99a52");
-    expect(uiPalette.assistant).toBe("#8fbf7f");
+    expect(uiPalette.accent).toBe("#f2a65a");
+    expect(uiPalette.assistant).toBe("#7ee787");
+    expect(uiPalette.heading).toBe("#79c0ff");
+    expect(uiPalette.inlineCode).toBe("#ffd166");
   });
 
   test("formats approval diff preview with semantic colors", () => {
@@ -78,6 +81,53 @@ describe("tui layout helpers", () => {
       { color: uiPalette.remove, text: "- old text" },
       { color: uiPalette.add, text: "+ new text" },
       { color: uiPalette.muted, text: "  note.md" }
+    ]);
+  });
+
+  test("parses headings, lists, quotes, code blocks, and inline code", () => {
+    const lines = parseMessageContent(
+      [
+        "## 结果",
+        "",
+        "- 读取 `src/index.tsx`",
+        "> 注意权限",
+        "```ts",
+        "const ok = true;",
+        "```",
+        "完成"
+      ].join("\n")
+    );
+
+    expect(lines).toEqual([
+      { kind: "heading", depth: 2, spans: [{ kind: "text", text: "结果" }] },
+      { kind: "blank", spans: [] },
+      {
+        kind: "list",
+        spans: [
+          { kind: "text", text: "读取 " },
+          { kind: "inlineCode", text: "src/index.tsx" }
+        ]
+      },
+      { kind: "quote", spans: [{ kind: "text", text: "注意权限" }] },
+      { kind: "code", language: "ts", spans: [{ kind: "code", text: "const ok = true;" }] },
+      { kind: "text", spans: [{ kind: "text", text: "完成" }] }
+    ]);
+  });
+
+  test("parses bold spans while keeping inline code literal", () => {
+    const lines = parseMessageContent("这是 **重点**，而 `code **不是粗体**` 保持原样");
+
+    expect(lines).toEqual([
+      {
+        kind: "text",
+        spans: [
+          { kind: "text", text: "这是 " },
+          { kind: "bold", text: "重点" },
+          { kind: "text", text: "，而 " },
+          { kind: "inlineCode", text: "code **不是粗体**" },
+          { kind: "text", text: " 保持原样" }
+        ]
+      }
     ]);
   });
 });

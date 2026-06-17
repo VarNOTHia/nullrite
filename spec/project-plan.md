@@ -46,21 +46,43 @@
    - 已支持重复工具调用、连续错误、最大运行时间和模型 idle timeout 检测。
    - 已支持预算耗尽后的 finalize-only 总结轮。
 
-5. 后续：Runtime 事件化
-   - 将模型流式输出抽象成稳定 Runtime event。
-   - 区分 message、delta、error、session update、loop status 等事件类型。
+5. Sprint 5：Runtime Event 事件化
+   - 将当前 `assistant_delta`、`tool_status`、`loop_status` 扩展成稳定 Runtime event。
+   - 区分模型事件、Agent Loop 事件、工具事件、权限事件、session 事件和用户可见消息。
+   - 将 tool result 明确建模为 observation，区分“给模型看的 observation”“给用户看的 status”“给审计看的 event”。
+   - 为后续 HTTP/SSE 协议服务、Plan 模式和可视化调试面板打基础。
 
-6. 后续：工具调用与执行环境
-   - 增加更完整的 grep、glob、bash 等语义工具。
-   - 引入 Execution Environment，避免 Agent Loop 直接依赖 OS API。
+6. Sprint 6：Plan 模式与 Plan-and-Execute
+   - 增加 `/plan` 或 Plan Mode，让 Agent 先生成结构化计划而不是立即执行。
+   - 引入 `PlanAndExecuteLoop`，作为 `AgentLoop` 的上层实现。
+   - 每个 plan step 可复用当前 `ToolCallingLoop` 执行，并记录 step status。
+   - 支持用户确认计划、修改计划、逐步执行、暂停和总结。
+   - 本期仍不暴露模型 hidden thought，只暴露 plan、action、observation、result 等可审计事件。
 
-7. 后续：权限与审批
-   - 对写文件、执行命令和外部目录访问建立 allow、ask、deny 规则。
-   - TUI 只呈现审批请求，Runtime 保留最终权限判断。
+7. Sprint 7：Execution Environment 与工具协议收敛
+   - 引入 `ExecutionEnvironment`，把文件系统、进程执行、Git、测试运行从 tool 实现中抽离。
+   - 增加更完整的语义工具：`glob_files`、`apply_patch`、`git_diff`、`run_tests`、受控 `bash`。
+   - 让 Agent 面向稳定工具词汇，不直接依赖 macOS、fish、zsh、bash 或 Bun 细节。
+   - 对修改工具补充更成熟的 diff review 和回滚/恢复能力。
 
-8. 后续：协议服务
+8. Sprint 8：MCP Client 集成
+   - 先作为 MCP client 接入外部 MCP server，而不是先实现 MCP server。
+   - 支持发现 MCP tools，并映射进内部 Tool Registry。
+   - 支持 MCP resources 作为只读上下文来源，支持 MCP prompts 作为可选任务模板。
+   - MCP tool 调用仍必须经过本项目的 Permission Engine 和 TUI Review。
+   - 初期优先支持 stdio transport；远程 Streamable HTTP 留到后续。
+
+9. Sprint 9：Skill 系统
+   - 引入项目内 skill 目录，例如 `.agent-runtime/skills/` 或 `skills/`。
+   - Skill 先定义为“可审计的任务能力包”：说明、触发条件、prompt 片段、允许工具、可选脚本和验证命令。
+   - Runtime 根据用户意图和 skill metadata 选择是否注入 skill prompt/context。
+   - Skill 内脚本不直接绕过权限；执行仍走 Tool Registry、ExecutionEnvironment 和 Permission Engine。
+   - 支持 `/skill` 查看、启用、禁用和调试当前注入的 skill。
+
+10. 后续：协议服务与多客户端
    - 在 Runtime SDK 之外提供 HTTP/SSE 或 WebSocket 服务。
    - 让 TUI、Web UI 和自动化任务都可以通过公开协议接入。
+   - 将 Runtime event 作为协议输出主干，减少 TUI 与 Runtime 的耦合。
 
 ## 当前默认取舍
 
