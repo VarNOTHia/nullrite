@@ -85,24 +85,57 @@ export type ModelStreamEvent =
       message: AssistantModelMessage;
     };
 
-export type SessionEventType =
-  | "tool_call_requested"
-  | "permission_decided"
-  | "tool_call_started"
-  | "tool_call_finished"
-  | "tool_call_failed";
+export type RuntimeEventScope = "session" | "model" | "agent" | "tool" | "permission";
 
-export interface SessionEvent {
+export type RuntimeEventVisibility = "user" | "model" | "audit";
+
+export type ToolObservationStatus = "success" | "error" | "denied";
+
+export type RuntimeEventType =
+  | "session.message.appended"
+  | "model.request.started"
+  | "model.message.completed"
+  | "model.text.delta"
+  | "model.tool_call.requested"
+  | "permission.decision.made"
+  | "tool.status.changed"
+  | "tool.call.started"
+  | "tool.call.completed"
+  | "tool.call.failed"
+  | "tool.observation.created"
+  | "agent.loop.status";
+
+export interface RuntimeEvent {
   id: string;
-  type: SessionEventType;
+  type: RuntimeEventType;
+  scope: RuntimeEventScope;
+  visibility: RuntimeEventVisibility;
+  sessionId: string;
   createdAt: string;
+  role?: ChatRole;
+  messageId?: string;
+  message?: string;
+  content?: string;
+  modelName?: string;
+  apiModel?: string;
+  round?: number;
+  phase?: "tool_loop" | "finalize";
+  toolsEnabled?: boolean;
+  toolCount?: number;
   toolCallId?: string;
   toolName?: string;
+  toolArguments?: Record<string, unknown>;
   safetyLevel?: SafetyLevel;
   permissionAction?: PermissionAction;
+  observationStatus?: ToolObservationStatus;
+  observation?: string;
+  progressText?: string;
+  code?: string;
   reason?: string;
   summary?: string;
 }
+
+export type SessionEvent = RuntimeEvent;
 
 export interface TrustedToolRule {
   toolName: string;
@@ -113,7 +146,7 @@ export interface SessionSecurityPolicy {
   trustedTools: TrustedToolRule[];
 }
 
-export type AppendSessionEventInput = Omit<SessionEvent, "id" | "createdAt">;
+export type AppendSessionEventInput = Omit<RuntimeEvent, "id" | "createdAt" | "sessionId">;
 
 export interface ChatMessage {
   id: string;

@@ -18,6 +18,141 @@ const model: ModelConfig = {
 };
 
 describe("ChatRuntime", () => {
+  test("emits stable runtime event envelopes for assistant output", async () => {
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name });
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      streamChat: async function* () {
+        yield { type: "content_delta", content: "你" };
+        yield { type: "content_delta", content: "好" };
+        yield {
+          type: "assistant_message",
+          message: { role: "assistant", content: "你好", toolCalls: [] }
+        };
+      }
+    });
+
+    const events = await drainRuntime(runtime.sendMessage({ sessionId: session.id, content: "hi" }));
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: "session.message.appended",
+        scope: "session",
+        visibility: "audit",
+        sessionId: session.id,
+        role: "user"
+      }),
+      expect.objectContaining({
+        type: "model.request.started",
+        scope: "model",
+        visibility: "audit",
+        sessionId: session.id,
+        modelName: model.name
+      }),
+      expect.objectContaining({
+        type: "model.message.completed",
+        scope: "model",
+        visibility: "audit",
+        sessionId: session.id,
+        content: "你好"
+      }),
+      expect.objectContaining({
+        type: "model.text.delta",
+        scope: "model",
+        visibility: "user",
+        sessionId: session.id,
+        content: "你"
+      }),
+      expect.objectContaining({
+        type: "model.text.delta",
+        scope: "model",
+        visibility: "user",
+        sessionId: session.id,
+        content: "好"
+      }),
+      expect.objectContaining({
+        type: "session.message.appended",
+        scope: "session",
+        visibility: "audit",
+        sessionId: session.id,
+        role: "assistant"
+      })
+    ]);
+    for (const event of events) {
+      expect(event.id).toEqual(expect.any(String));
+      expect(event.createdAt).toEqual(expect.any(String));
+    }
+  });
+
+  test("separates tool status, audit events, and model observations", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    await writeFile(join(workspaceRoot, "alpha.txt"), "hello\n", "utf8");
+
+    const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
+    const session = await store.createSession({ modelName: model.name });
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+    const runtime = new ChatRuntime({
+      store,
+      models: { [model.name]: model },
+      tools: registry,
+      permissionEngine: new PermissionEngine({ workspaceRoot }),
+      streamChat: async function* (input) {
+        if (input.messages.some((message) => message.role === "tool")) {
+          yield { type: "content_delta", content: "当前目录有 alpha.txt。" };
+          yield {
+            type: "assistant_message",
+            message: { role: "assistant", content: "当前目录有 alpha.txt。", toolCalls: [] }
+          };
+          return;
+        }
+        yield {
+          type: "assistant_message",
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "call_1", name: "list_files", arguments: { path: "." } }]
+          }
+        };
+      }
+    });
+
+    const events = await drainRuntime(
+      runtime.sendMessage({ sessionId: session.id, content: "列出当前目录" })
+    );
+    const statusEvent = events.find((event) => event.type === "tool.status.changed");
+    const observationEvent = events.find((event) => event.type === "tool.observation.created");
+    const completedEvent = events.find((event) => event.type === "tool.call.completed");
+
+    expect(statusEvent).toMatchObject({
+      scope: "tool",
+      visibility: "user",
+      toolCallId: "call_1",
+      toolName: "list_files",
+      progressText: "listing_files..."
+    });
+    expect(completedEvent).toMatchObject({
+      scope: "tool",
+      visibility: "audit",
+      toolCallId: "call_1",
+      toolName: "list_files"
+    });
+    expect(observationEvent).toMatchObject({
+      scope: "tool",
+      visibility: "model",
+      toolCallId: "call_1",
+      toolName: "list_files",
+      observationStatus: "success",
+      observation: expect.stringContaining("alpha.txt")
+    });
+    expect(events.map((event) => event.type)).toContain("permission.decision.made");
+    expect((await store.getSession(session.id)).events?.map((event) => event.type)).not.toContain(
+      "tool_call_requested"
+    );
+  });
+
   test("persists user message and completed assistant stream in one session", async () => {
     const store = new FileSessionStore(join(process.cwd(), ".tmp", crypto.randomUUID(), "sessions"));
     const session = await store.createSession({ modelName: model.name });
@@ -39,8 +174,8 @@ describe("ChatRuntime", () => {
       sessionId: session.id,
       content: "hi"
     })) {
-      if (chunk.type === "assistant_delta") {
-        chunks.push(chunk.content);
+      if (chunk.type === "model.text.delta") {
+        chunks.push(chunk.content ?? "");
       }
     }
 
@@ -96,22 +231,29 @@ describe("ChatRuntime", () => {
     }
 
     const loaded = await store.getSession(session.id);
-    expect(events).toContainEqual({
-      type: "tool_status",
-      toolName: "list_files",
-      progressText: "listing_files..."
-    });
-    expect(events).toContainEqual({ type: "assistant_delta", content: "当前目录有 1 个文件。" });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "tool.status.changed",
+        toolName: "list_files",
+        progressText: "listing_files..."
+      })
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "model.text.delta", content: "当前目录有 1 个文件。" })
+    );
     expect(loaded.messages.map((message) => [message.role, message.content])).toEqual([
       ["user", "当前目录有多少个文件？"],
       ["assistant", "当前目录有 1 个文件。"]
     ]);
-    expect(loaded.events?.map((event) => event.type)).toEqual([
-      "tool_call_requested",
-      "permission_decided",
-      "tool_call_started",
-      "tool_call_finished"
-    ]);
+    expect(loaded.events?.map((event) => event.type)).toEqual(
+      expect.arrayContaining([
+        "model.tool_call.requested",
+        "permission.decision.made",
+        "tool.call.started",
+        "tool.call.completed",
+        "tool.observation.created"
+      ])
+    );
     expect(JSON.stringify(messagesByCall[0])).toContain("本地 Agent Runtime TUI");
     expect(JSON.stringify(messagesByCall[1])).toContain("\"role\":\"tool\"");
     expect(JSON.stringify(messagesByCall[1])).toContain("alpha.txt");
@@ -174,11 +316,15 @@ describe("ChatRuntime", () => {
     expect(approvalRequests).toEqual([
       expect.objectContaining({ toolName: "command_eval", safetyLevel: "S3" })
     ]);
-    expect(events).toEqual([{ type: "assistant_delta", content: "命令执行已被拒绝。" }]);
-    expect(loaded.events?.map((event) => [event.type, event.permissionAction])).toEqual([
-      ["tool_call_requested", undefined],
-      ["permission_decided", "deny"]
+    expect(events.filter((event) => event.visibility === "user")).toEqual([
+      expect.objectContaining({ type: "model.text.delta", content: "命令执行已被拒绝。" })
     ]);
+    expect(loaded.events?.map((event) => [event.type, event.permissionAction])).toEqual(
+      expect.arrayContaining([
+        ["model.tool_call.requested", undefined],
+        ["permission.decision.made", "deny"]
+      ])
+    );
     expect(JSON.stringify(messagesByCall[1])).toContain("Permission denied for command_eval");
   });
 
@@ -285,11 +431,15 @@ describe("ChatRuntime", () => {
     }
 
     const loaded = await store.getSession(session.id);
-    expect(events).toEqual([{ type: "assistant_delta", content: "权限引擎未配置，工具调用已被拒绝。" }]);
-    expect(loaded.events?.map((event) => [event.type, event.permissionAction])).toEqual([
-      ["tool_call_requested", undefined],
-      ["permission_decided", "deny"]
+    expect(events.filter((event) => event.visibility === "user")).toEqual([
+      expect.objectContaining({ type: "model.text.delta", content: "权限引擎未配置，工具调用已被拒绝。" })
     ]);
+    expect(loaded.events?.map((event) => [event.type, event.permissionAction])).toEqual(
+      expect.arrayContaining([
+        ["model.tool_call.requested", undefined],
+        ["permission.decision.made", "deny"]
+      ])
+    );
   });
 
   test("uses session security mode when deciding modifying tool approval", async () => {
@@ -338,8 +488,16 @@ describe("ChatRuntime", () => {
     }
 
     expect(approvalRequests).toEqual([]);
-    expect(events).toContainEqual({ type: "tool_status", toolName: "write_file", progressText: "writing_file..." });
-    expect((await store.getSession(session.id)).events?.find((event) => event.type === "permission_decided")).toMatchObject({
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "tool.status.changed",
+        toolName: "write_file",
+        progressText: "writing_file..."
+      })
+    );
+    expect(
+      (await store.getSession(session.id)).events?.find((event) => event.type === "permission.decision.made")
+    ).toMatchObject({
       permissionAction: "allow"
     });
   });
@@ -427,7 +585,7 @@ describe("ChatRuntime", () => {
 
     const events = await drainRuntime(runtime.sendMessage({ sessionId: session.id, content: "逐层查看目录" }));
 
-    expect(events).toContainEqual({ type: "assistant_delta", content: "探索完成。" });
+    expect(events).toContainEqual(expect.objectContaining({ type: "model.text.delta", content: "探索完成。" }));
     expect(modelCalls).toBe(7);
   });
 
@@ -503,12 +661,14 @@ describe("ChatRuntime", () => {
 
     const events = await drainRuntime(runtime.sendMessage({ sessionId: session.id, content: "列目录后总结" }));
 
-    expect(events).toContainEqual({
-      type: "loop_status",
-      code: "max_rounds_reached",
-      message: expect.stringContaining("工具调用预算已耗尽")
-    });
-    expect(events).toContainEqual({ type: "assistant_delta", content: "已停止并总结。" });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "agent.loop.status",
+        code: "max_rounds_reached",
+        message: expect.stringContaining("工具调用预算已耗尽")
+      })
+    );
+    expect(events).toContainEqual(expect.objectContaining({ type: "model.text.delta", content: "已停止并总结。" }));
     expect(toolAvailabilityByCall).toHaveLength(2);
   });
 });

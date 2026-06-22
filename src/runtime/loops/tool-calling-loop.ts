@@ -1,4 +1,5 @@
 import type {
+  AppendSessionEventInput,
   DiffPreviewLine,
   ModelMessage,
   ModelStreamEvent,
@@ -20,6 +21,7 @@ import {
   type StreamChatInput
 } from "./agent-loop.js";
 import { LoopGuard, type ToolCallOutcome } from "./loop-guard.js";
+import { createRuntimeEvent } from "../runtime-events.js";
 
 interface ToolCallingLoopOptions {
   store: FileSessionStore;
@@ -41,6 +43,7 @@ export class ToolCallingLoop implements AgentLoop {
 
   async *run(input: AgentLoopRunInput): AsyncGenerator<RuntimeStreamEvent> {
     const guard = new LoopGuard({ budget: this.options.budget, now: this.options.now });
+    let round = 0;
 
     while (true) {
       const stop = guard.beforeModelRound();
@@ -48,18 +51,48 @@ export class ToolCallingLoop implements AgentLoop {
         if (!stop.canFinalize) {
           throw new AgentLoopStoppedError(stop);
         }
-        yield { type: "loop_status", code: stop.code, message: stop.message };
+        yield await this.appendRuntimeEvent(input, {
+          type: "agent.loop.status",
+          scope: "agent",
+          visibility: "user",
+          code: stop.code,
+          message: stop.message
+        });
         yield* this.finalizeOnly(input, stop);
         return;
       }
 
+      const currentRound = round + 1;
+      yield await this.appendRuntimeEvent(input, {
+        type: "model.request.started",
+        scope: "model",
+        visibility: "audit",
+        modelName: input.model.name,
+        apiModel: input.model.apiModel,
+        round: currentRound,
+        phase: "tool_loop",
+        toolsEnabled: Boolean(this.options.tools),
+        toolCount: this.options.tools?.list().length ?? 0
+      });
       const assistantRound = await this.requestAssistantRound({
         model: input.model,
         messages: input.conversation,
         tools: this.options.tools?.toModelToolSchemas(),
         reasoningEffort: input.session.reasoningEffort
       });
+      round = currentRound;
       guard.recordModelRound();
+      yield await this.appendRuntimeEvent(input, {
+        type: "model.message.completed",
+        scope: "model",
+        visibility: "audit",
+        modelName: input.model.name,
+        round,
+        phase: "tool_loop",
+        content: assistantRound.content,
+        toolCount: assistantRound.toolCalls.length,
+        summary: summarizeMessage(assistantRound.content)
+      });
 
       if (assistantRound.toolCalls.length === 0) {
         yield* this.emitAndPersistFinalAssistant(input, assistantRound);
@@ -76,7 +109,13 @@ export class ToolCallingLoop implements AgentLoop {
         const toolStop = guard.beforeToolCall(toolCall);
         if (toolStop) {
           if (toolStop.canFinalize) {
-            yield { type: "loop_status", code: toolStop.code, message: toolStop.message };
+            yield await this.appendRuntimeEvent(input, {
+              type: "agent.loop.status",
+              scope: "agent",
+              visibility: "user",
+              code: toolStop.code,
+              message: toolStop.message
+            });
             yield* this.finalizeOnly(input, toolStop);
             return;
           }
@@ -135,6 +174,16 @@ export class ToolCallingLoop implements AgentLoop {
         ].join("\n")
       }
     ];
+    yield await this.appendRuntimeEvent(input, {
+      type: "model.request.started",
+      scope: "model",
+      visibility: "audit",
+      modelName: input.model.name,
+      apiModel: input.model.apiModel,
+      phase: "finalize",
+      toolsEnabled: false,
+      toolCount: 0
+    });
     const assistantRound = await this.requestAssistantRound({
       model: input.model,
       messages: finalConversation,
@@ -147,6 +196,16 @@ export class ToolCallingLoop implements AgentLoop {
         canFinalize: false
       });
     }
+    yield await this.appendRuntimeEvent(input, {
+      type: "model.message.completed",
+      scope: "model",
+      visibility: "audit",
+      modelName: input.model.name,
+      phase: "finalize",
+      content: assistantRound.content,
+      toolCount: 0,
+      summary: summarizeMessage(assistantRound.content)
+    });
     yield* this.emitAndPersistFinalAssistant(input, assistantRound);
   }
 
@@ -157,14 +216,28 @@ export class ToolCallingLoop implements AgentLoop {
     const chunks = assistantRound.chunks.length > 0 ? assistantRound.chunks : [assistantRound.content];
     for (const chunk of chunks) {
       if (chunk) {
-        yield { type: "assistant_delta", content: chunk };
+        yield this.createRuntimeEvent(input, {
+          type: "model.text.delta",
+          scope: "model",
+          visibility: "user",
+          content: chunk
+        });
       }
     }
-    await this.options.store.appendMessage(input.sessionId, {
+    const assistantMessage = await this.options.store.appendMessage(input.sessionId, {
       role: "assistant",
       content: assistantRound.content,
       modelName: input.model.name,
       reasoningEffort: input.session.reasoningEffort
+    });
+    yield await this.appendRuntimeEvent(input, {
+      type: "session.message.appended",
+      scope: "session",
+      visibility: "audit",
+      role: "assistant",
+      messageId: assistantMessage.id,
+      modelName: input.model.name,
+      summary: summarizeMessage(assistantRound.content)
     });
   }
 
@@ -173,10 +246,13 @@ export class ToolCallingLoop implements AgentLoop {
     toolCall: ToolCall,
     securityMode: SecurityMode
   ): AsyncGenerator<RuntimeStreamEvent, ToolCallOutcome> {
-    await this.options.store.appendEvent(input.sessionId, {
-      type: "tool_call_requested",
+    yield await this.appendRuntimeEvent(input, {
+      type: "model.tool_call.requested",
+      scope: "model",
+      visibility: "audit",
       toolCallId: toolCall.id,
       toolName: toolCall.name,
+      toolArguments: toolCall.arguments,
       summary: summarizeToolArguments(toolCall.arguments)
     });
 
@@ -184,29 +260,55 @@ export class ToolCallingLoop implements AgentLoop {
     try {
       tool = this.options.tools?.get(toolCall.name);
     } catch (error) {
-      await this.options.store.appendEvent(input.sessionId, {
-        type: "tool_call_failed",
+      const observation = JSON.stringify({ error: formatError(error) });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.call.failed",
+        scope: "tool",
+        visibility: "audit",
         toolCallId: toolCall.id,
         toolName: toolCall.name,
+        reason: formatError(error)
+      });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.observation.created",
+        scope: "tool",
+        visibility: "model",
+        toolCallId: toolCall.id,
+        toolName: toolCall.name,
+        observationStatus: "error",
+        observation,
         reason: formatError(error)
       });
       input.conversation.push({
         role: "tool",
         toolCallId: toolCall.id,
-        content: JSON.stringify({ error: formatError(error) })
+        content: observation
       });
       return { status: "error" };
     }
 
     if (!tool) {
       const reason = `Tool registry is not configured: ${toolCall.name}`;
-      await this.options.store.appendEvent(input.sessionId, {
-        type: "tool_call_failed",
+      const observation = JSON.stringify({ error: reason });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.call.failed",
+        scope: "tool",
+        visibility: "audit",
         toolCallId: toolCall.id,
         toolName: toolCall.name,
         reason
       });
-      input.conversation.push({ role: "tool", toolCallId: toolCall.id, content: JSON.stringify({ error: reason }) });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.observation.created",
+        scope: "tool",
+        visibility: "model",
+        toolCallId: toolCall.id,
+        toolName: toolCall.name,
+        observationStatus: "error",
+        observation,
+        reason
+      });
+      input.conversation.push({ role: "tool", toolCallId: toolCall.id, content: observation });
       return { status: "error" };
     }
 
@@ -233,8 +335,10 @@ export class ToolCallingLoop implements AgentLoop {
     }
     const permissionAction: PermissionAction = finalAction === "trust" ? "allow" : finalAction;
 
-    await this.options.store.appendEvent(input.sessionId, {
-      type: "permission_decided",
+    yield await this.appendRuntimeEvent(input, {
+      type: "permission.decision.made",
+      scope: "permission",
+      visibility: "audit",
       toolCallId: toolCall.id,
       toolName: toolCall.name,
       safetyLevel: initialDecision.safetyLevel,
@@ -243,34 +347,62 @@ export class ToolCallingLoop implements AgentLoop {
     });
 
     if (permissionAction === "deny") {
+      const observation = JSON.stringify({
+        error: `Permission denied for ${toolCall.name}`,
+        reason: initialDecision.reason
+      });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.observation.created",
+        scope: "tool",
+        visibility: "model",
+        toolCallId: toolCall.id,
+        toolName: toolCall.name,
+        observationStatus: "denied",
+        observation,
+        reason: initialDecision.reason
+      });
       input.conversation.push({
         role: "tool",
         toolCallId: toolCall.id,
-        content: JSON.stringify({
-          error: `Permission denied for ${toolCall.name}`,
-          reason: initialDecision.reason
-        })
+        content: observation
       });
       return { status: "denied" };
     }
 
-    yield {
-      type: "tool_status",
+    yield this.createRuntimeEvent(input, {
+      type: "tool.status.changed",
+      scope: "tool",
+      visibility: "user",
+      toolCallId: toolCall.id,
       toolName: tool.name,
       progressText: tool.progressText
-    };
-    await this.options.store.appendEvent(input.sessionId, {
-      type: "tool_call_started",
+    });
+    yield await this.appendRuntimeEvent(input, {
+      type: "tool.call.started",
+      scope: "tool",
+      visibility: "audit",
       toolCallId: toolCall.id,
       toolName: tool.name
     });
 
     try {
       const result = await tool.execute(toolCall.arguments);
-      await this.options.store.appendEvent(input.sessionId, {
-        type: "tool_call_finished",
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.call.completed",
+        scope: "tool",
+        visibility: "audit",
         toolCallId: toolCall.id,
         toolName: tool.name,
+        summary: summarizeToolResult(result.content)
+      });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.observation.created",
+        scope: "tool",
+        visibility: "model",
+        toolCallId: toolCall.id,
+        toolName: tool.name,
+        observationStatus: "success",
+        observation: result.content,
         summary: summarizeToolResult(result.content)
       });
       input.conversation.push({
@@ -280,19 +412,46 @@ export class ToolCallingLoop implements AgentLoop {
       });
       return { status: "success" };
     } catch (error) {
-      await this.options.store.appendEvent(input.sessionId, {
-        type: "tool_call_failed",
+      const observation = JSON.stringify({ error: formatError(error) });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.call.failed",
+        scope: "tool",
+        visibility: "audit",
         toolCallId: toolCall.id,
         toolName: tool.name,
+        reason: formatError(error)
+      });
+      yield await this.appendRuntimeEvent(input, {
+        type: "tool.observation.created",
+        scope: "tool",
+        visibility: "model",
+        toolCallId: toolCall.id,
+        toolName: tool.name,
+        observationStatus: "error",
+        observation,
         reason: formatError(error)
       });
       input.conversation.push({
         role: "tool",
         toolCallId: toolCall.id,
-        content: JSON.stringify({ error: formatError(error) })
+        content: observation
       });
       return { status: "error" };
     }
+  }
+
+  private createRuntimeEvent(
+    input: AgentLoopRunInput,
+    event: AppendSessionEventInput
+  ): RuntimeStreamEvent {
+    return createRuntimeEvent(input.sessionId, event);
+  }
+
+  private appendRuntimeEvent(
+    input: AgentLoopRunInput,
+    event: AppendSessionEventInput
+  ): Promise<RuntimeStreamEvent> {
+    return this.options.store.appendEvent(input.sessionId, event);
   }
 
   private async isTrustedBySessionPolicy(sessionId: string, toolCall: ToolCall): Promise<boolean> {
@@ -394,6 +553,10 @@ function splitPreviewLines(value: string): string[] {
     return [""];
   }
   return value.split(/\r?\n/).slice(0, 12);
+}
+
+function summarizeMessage(content: string): string {
+  return truncate(content);
 }
 
 function summarizeToolArguments(args: Record<string, unknown>): string {

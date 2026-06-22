@@ -12,6 +12,7 @@ import type {
   SessionSecurityPolicy,
   SessionSummary
 } from "./types.js";
+import { createRuntimeEvent } from "./runtime-events.js";
 
 export class FileSessionStore {
   constructor(private readonly rootDir: string) {}
@@ -83,11 +84,7 @@ export class FileSessionStore {
   async appendEvent(id: string, input: AppendSessionEventInput): Promise<SessionEvent> {
     const session = await this.getSession(id);
     const now = new Date().toISOString();
-    const event = {
-      id: crypto.randomUUID(),
-      createdAt: now,
-      ...input
-    };
+    const event = createRuntimeEvent(id, input);
 
     session.events ??= [];
     session.events.push(event);
@@ -204,8 +201,98 @@ function normalizeSession(session: Session): Session {
   return {
     ...session,
     securityMode: session.securityMode ?? "strict",
-    events: session.events ?? []
+    events: (session.events ?? [])
+      .map((event) => normalizeRuntimeEvent(session.id, event))
+      .filter((event): event is SessionEvent => Boolean(event))
   };
+}
+
+function normalizeRuntimeEvent(sessionId: string, event: unknown): SessionEvent | undefined {
+  if (!event || typeof event !== "object") {
+    return undefined;
+  }
+  const raw = event as Partial<SessionEvent>;
+  const rawType = typeof (event as { type?: unknown }).type === "string"
+    ? (event as { type: string }).type
+    : undefined;
+  const base = {
+    id: typeof raw.id === "string" ? raw.id : crypto.randomUUID(),
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+    sessionId: typeof raw.sessionId === "string" ? raw.sessionId : sessionId,
+    toolCallId: raw.toolCallId,
+    toolName: raw.toolName,
+    safetyLevel: raw.safetyLevel,
+    permissionAction: raw.permissionAction,
+    reason: raw.reason,
+    summary: raw.summary
+  };
+
+  if (typeof raw.scope === "string" && typeof raw.visibility === "string" && isRuntimeEventType(rawType)) {
+    return {
+      ...raw,
+      ...base,
+      type: rawType,
+      scope: raw.scope,
+      visibility: raw.visibility
+    };
+  }
+
+  switch (rawType) {
+    case "tool_call_requested":
+      return {
+        ...base,
+        type: "model.tool_call.requested",
+        scope: "model",
+        visibility: "audit"
+      };
+    case "permission_decided":
+      return {
+        ...base,
+        type: "permission.decision.made",
+        scope: "permission",
+        visibility: "audit"
+      };
+    case "tool_call_started":
+      return {
+        ...base,
+        type: "tool.call.started",
+        scope: "tool",
+        visibility: "audit"
+      };
+    case "tool_call_finished":
+      return {
+        ...base,
+        type: "tool.call.completed",
+        scope: "tool",
+        visibility: "audit"
+      };
+    case "tool_call_failed":
+      return {
+        ...base,
+        type: "tool.call.failed",
+        scope: "tool",
+        visibility: "audit"
+      };
+    default:
+      return undefined;
+  }
+}
+
+function isRuntimeEventType(type: unknown): type is SessionEvent["type"] {
+  return (
+    type === "session.message.appended" ||
+    type === "model.request.started" ||
+    type === "model.message.completed" ||
+    type === "model.text.delta" ||
+    type === "model.tool_call.requested" ||
+    type === "permission.decision.made" ||
+    type === "tool.status.changed" ||
+    type === "tool.call.started" ||
+    type === "tool.call.completed" ||
+    type === "tool.call.failed" ||
+    type === "tool.observation.created" ||
+    type === "agent.loop.status"
+  );
 }
 
 function assertSessionId(id: string): void {

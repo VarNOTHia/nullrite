@@ -88,9 +88,17 @@ export class ChatRuntime {
       return;
     }
 
-    await this.options.store.appendMessage(input.sessionId, {
+    const userMessage = await this.options.store.appendMessage(input.sessionId, {
       role: "user",
       content: userContent
+    });
+    yield await this.options.store.appendEvent(input.sessionId, {
+      type: "session.message.appended",
+      scope: "session",
+      visibility: "audit",
+      role: "user",
+      messageId: userMessage.id,
+      summary: summarizeMessage(userContent)
     });
 
     const session = await this.options.store.getSession(input.sessionId);
@@ -121,4 +129,8 @@ export class ChatRuntime {
       }))
     ];
   }
+}
+
+function summarizeMessage(content: string): string {
+  return content.length > 200 ? `${content.slice(0, 200)}...` : content;
 }

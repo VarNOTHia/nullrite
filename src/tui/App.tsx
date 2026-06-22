@@ -136,14 +136,17 @@ export function App() {
         content: trimmed,
         approveToolCall: requestToolApproval
       })) {
-        if (event.type === "assistant_delta") {
-          setStreamingText((current) => current + event.content);
+        if (event.visibility !== "user") {
+          continue;
         }
-        if (event.type === "tool_status") {
-          setStatus({ kind: "info", message: event.progressText });
+        if (event.type === "model.text.delta") {
+          setStreamingText((current) => current + (event.content ?? ""));
         }
-        if (event.type === "loop_status") {
-          setStatus({ kind: "info", message: event.message });
+        if (event.type === "tool.status.changed") {
+          setStatus({ kind: "info", message: event.progressText ?? "工具正在执行..." });
+        }
+        if (event.type === "agent.loop.status") {
+          setStatus({ kind: "info", message: event.message ?? event.code ?? "Agent Loop 状态已更新。" });
         }
       }
       setStreamingText("");

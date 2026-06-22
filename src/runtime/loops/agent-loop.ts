@@ -7,6 +7,7 @@ import type {
   ModelMessage,
   ModelStreamEvent,
   ModelToolSchema,
+  RuntimeEvent,
   SafetyLevel,
   Session
 } from "../types.js";
@@ -18,21 +19,7 @@ export interface StreamChatInput {
   tools?: ModelToolSchema[];
 }
 
-export type RuntimeStreamEvent =
-  | {
-      type: "assistant_delta";
-      content: string;
-    }
-  | {
-      type: "tool_status";
-      toolName: string;
-      progressText: string;
-    }
-  | {
-      type: "loop_status";
-      code: LoopStopCode;
-      message: string;
-    };
+export type RuntimeStreamEvent = RuntimeEvent;
 
 export interface ToolApprovalRequest {
   toolCallId: string;
