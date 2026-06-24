@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { basename, join } from "node:path";
+import { STATE_DIR_NAME } from "../../brand.js";
 import type { ToolDefinition, ToolExecutionResult } from "../types.js";
 import { ToolRegistry } from "./tool-registry.js";
 import {
@@ -22,7 +23,7 @@ interface FileEntry {
 }
 
 export function createDefaultToolRegistry(options: DefaultToolOptions): ToolRegistry {
-  const trashRoot = options.trashRoot ?? join(options.workspaceRoot, ".agent-runtime", "trash");
+  const trashRoot = options.trashRoot ?? join(options.workspaceRoot, STATE_DIR_NAME, "trash");
   return new ToolRegistry([
     createListFilesTool(options.workspaceRoot),
     createReadFileTool(options.workspaceRoot),

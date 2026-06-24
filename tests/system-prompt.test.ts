@@ -8,7 +8,7 @@ describe("buildSystemPrompt", () => {
 
     const prompt = buildSystemPrompt({ tools: registry.list() });
 
-    expect(prompt).toContain("本地 Agent Runtime TUI");
+    expect(prompt).toContain("本地 Nullrite TUI");
     expect(prompt).toContain("list_files");
     expect(prompt).toContain("read_file");
     expect(prompt).toContain("search_files");

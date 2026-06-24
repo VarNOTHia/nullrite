@@ -1,4 +1,4 @@
-# Agent Runtime 项目协作规则
+# Nullrite 项目协作规则
 
 ## 沟通与文档语言
 
@@ -9,7 +9,7 @@
 
 ## 项目目标
 
-本项目用于学习 Agent Runtime 的开发。用户负责提出 sprint 目标和设计判断，Agent 负责实现 demo、补充测试、做架构 review，并把结果沉淀为下一位 Agent 可接手的交接文档。
+本项目名为 Nullrite，用于学习和展示 Agent Runtime 的工程化开发。用户负责提出 sprint 目标和设计判断，Agent 负责实现 demo、补充测试、做架构 review，并把结果沉淀为下一位 Agent 可接手的交接文档。
 
 当前阶段先从本地对话 TUI 开始，逐步演进出 Runtime 的核心概念：模型配置、流式事件、session 存储、命令控制、后续工具调用、权限和执行环境。
 

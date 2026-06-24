@@ -37,10 +37,10 @@ describe("tui layout helpers", () => {
   test("formats context line for top-level workspace visibility", () => {
     expect(
       formatContextLine({
-        cwd: "/Users/fty/Documents/code/agent-runtime",
+        cwd: "/Users/fty/Documents/code/nullrite",
         securityMode: "original"
       })
-    ).toBe("cwd: agent-runtime | security: original");
+    ).toBe("cwd: nullrite | security: original");
   });
 
   test("uses Agent as the assistant label instead of copied reference names", () => {
@@ -52,11 +52,11 @@ describe("tui layout helpers", () => {
     const context = formatInputContextLine({
       modelName: "deepseek-chat",
       reasoningEffort: "high",
-      cwd: "/Users/fty/Documents/code/agent-runtime",
+      cwd: "/Users/fty/Documents/code/nullrite",
       securityMode: "strict"
     });
 
-    expect(context).toBe("deepseek-chat | reasoning: high | security: strict | cwd: agent-runtime");
+    expect(context).toBe("deepseek-chat | reasoning: high | security: strict | cwd: nullrite");
   });
 
   test("defines relaxed message block spacing", () => {

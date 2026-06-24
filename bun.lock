@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "agent-runtime",
+      "name": "nullrite",
       "dependencies": {
         "@iarna/toml": "^2.2.5",
         "dotenv": "^17.2.3",

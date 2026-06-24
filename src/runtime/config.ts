@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse } from "@iarna/toml";
 import { config as loadDotEnv } from "dotenv";
+import { STATE_DIR_NAME } from "../brand.js";
 import type { AgentLoopBudget, ModelConfig, ReasoningEffort, RuntimeConfig, SecurityMode } from "./types.js";
 import { defaultAgentLoopBudget } from "./loops/agent-loop.js";
 
@@ -62,7 +63,7 @@ export async function loadRuntimeConfig(options: LoadRuntimeConfigOptions = {}):
   const configuredSessionDir = env.SESSION_DIR?.trim();
   const sessionDir = configuredSessionDir
     ? resolveMaybeRelative(cwd, configuredSessionDir)
-    : join(cwd, ".agent-runtime", "sessions");
+    : join(cwd, STATE_DIR_NAME, "sessions");
   const defaultSecurityMode = normalizeSecurityMode(env.SECURITY_MODE, "SECURITY_MODE");
   const loopBudget = normalizeLoopBudget(env);
 

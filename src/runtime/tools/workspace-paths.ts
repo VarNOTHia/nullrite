@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { LEGACY_STATE_DIR_NAME, STATE_DIR_NAME } from "../../brand.js";
 
 const sensitiveBasenames = new Set([".env", "id_rsa", "id_ed25519"]);
 const sensitiveExtensions = new Set([".pem", ".key"]);
@@ -108,5 +109,11 @@ export function looksLikeSystemPath(path: string): boolean {
 }
 
 export function shouldSkipDirectory(name: string): boolean {
-  return name === "node_modules" || name === ".git" || name === ".agent-runtime" || name === ".tmp";
+  return (
+    name === "node_modules" ||
+    name === ".git" ||
+    name === STATE_DIR_NAME ||
+    name === LEGACY_STATE_DIR_NAME ||
+    name === ".tmp"
+  );
 }

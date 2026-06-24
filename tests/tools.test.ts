@@ -130,10 +130,10 @@ describe("default tools", () => {
 
   test("writes edits and moves deleted paths to project trash", async () => {
     const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
-    const trashRoot = join(workspaceRoot, ".agent-runtime", "trash");
+    const trashRoot = join(workspaceRoot, ".nullrite", "trash");
     await mkdir(workspaceRoot, { recursive: true });
 
-    const registry = createDefaultToolRegistry({ workspaceRoot, trashRoot });
+    const registry = createDefaultToolRegistry({ workspaceRoot });
     const writeResult = await registry
       .get("write_file")
       .execute({ path: "notes/hello.txt", content: "hello world\n" });
@@ -147,8 +147,26 @@ describe("default tools", () => {
     expect(await readFile(join(trashRoot, (await readdir(trashRoot))[0]!), "utf8")).toBe("hello runtime\n");
     expect(JSON.parse(deleteResult.content)).toMatchObject({
       path: "notes/hello.txt",
-      trashPath: expect.stringContaining(".agent-runtime/trash")
+      trashPath: expect.stringContaining(".nullrite/trash")
     });
+  });
+
+  test("hides current and legacy Nullrite state directories from workspace listings", async () => {
+    const workspaceRoot = join(process.cwd(), ".tmp", crypto.randomUUID(), "workspace");
+    await mkdir(join(workspaceRoot, ".nullrite"), { recursive: true });
+    await mkdir(join(workspaceRoot, ".agent-runtime"), { recursive: true });
+    await writeFile(join(workspaceRoot, ".nullrite", "session.json"), "{}", "utf8");
+    await writeFile(join(workspaceRoot, ".agent-runtime", "legacy.json"), "{}", "utf8");
+    await writeFile(join(workspaceRoot, "visible.txt"), "visible", "utf8");
+
+    const registry = createDefaultToolRegistry({ workspaceRoot });
+    const result = await registry.get("list_files").execute({
+      path: ".",
+      recursive: true
+    });
+    const content = JSON.parse(result.content) as { entries: Array<{ path: string }> };
+
+    expect(content.entries.map((entry) => entry.path)).toEqual(["visible.txt"]);
   });
 
   test("refuses to edit when the old content is not found", async () => {

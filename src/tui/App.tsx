@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
+import { PRODUCT_NAME } from "../brand.js";
 import { createRuntime } from "../runtime/bootstrap.js";
 import { applySlashCommand } from "./commands.js";
 import {
@@ -232,7 +233,7 @@ export function App() {
 
   return (
     <Box flexDirection="column" paddingX={1} paddingY={1}>
-      <Text color={uiPalette.title}>Agent Runtime</Text>
+      <Text color={uiPalette.title}>{PRODUCT_NAME}</Text>
       <Text color={uiPalette.accent}>/model  /session  /security  /help</Text>
       <Text color={uiPalette.border}>{inputBorder}</Text>
       <Box flexDirection="column" minHeight={10}>

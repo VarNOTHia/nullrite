@@ -1,10 +1,10 @@
 {
-  "name": "agent-runtime",
+  "name": "nullrite",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "agent-runtime": "./src/index.tsx"
+    "nullrite": "./src/index.tsx"
   },
   "scripts": {
     "dev": "bun run src/index.tsx",

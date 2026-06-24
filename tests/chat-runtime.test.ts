@@ -254,7 +254,7 @@ describe("ChatRuntime", () => {
         "tool.observation.created"
       ])
     );
-    expect(JSON.stringify(messagesByCall[0])).toContain("本地 Agent Runtime TUI");
+    expect(JSON.stringify(messagesByCall[0])).toContain("本地 Nullrite TUI");
     expect(JSON.stringify(messagesByCall[1])).toContain("\"role\":\"tool\"");
     expect(JSON.stringify(messagesByCall[1])).toContain("alpha.txt");
   });

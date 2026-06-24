@@ -42,7 +42,7 @@ describe("loadRuntimeConfig", () => {
     expect(config.defaultModel.name).toBe("fast");
     expect(config.models.reasoner?.supportsReasoningEffort).toBe(true);
     expect(config.models.reasoner?.defaultReasoningEffort).toBe("medium");
-    expect(config.sessionDir).toBe(join(cwd, ".agent-runtime", "sessions"));
+    expect(config.sessionDir).toBe(join(cwd, ".nullrite", "sessions"));
     expect(config.loopBudget).toMatchObject({
       maxRounds: 40,
       maxToolCalls: 160,

@@ -5,7 +5,7 @@ import { defaultAgentLoopBudget } from "../src/runtime/loops/agent-loop.js";
 
 const config: RuntimeConfig = {
   cwd: "/project",
-  sessionDir: "/project/.agent-runtime/sessions",
+  sessionDir: "/project/.nullrite/sessions",
   defaultSecurityMode: "strict",
   loopBudget: defaultAgentLoopBudget,
   defaultModelName: "deepseek-chat",

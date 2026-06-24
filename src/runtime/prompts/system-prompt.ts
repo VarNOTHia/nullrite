@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../brand.js";
 import type { ToolDefinition } from "../types.js";
 
 interface BuildSystemPromptInput {
@@ -7,7 +8,7 @@ interface BuildSystemPromptInput {
 export function buildSystemPrompt(input: BuildSystemPromptInput): string {
   const toolNames = input.tools.map((tool) => tool.name).join("、");
   return [
-    "你是运行在本地 Agent Runtime TUI 中的 Agent。",
+    `你是运行在本地 ${PRODUCT_NAME} TUI 中的 Agent。`,
     `当前可用工具：${toolNames}。`,
     "当用户请求查看目录、读取文件、搜索项目或运行命令时，优先使用可用工具。",
     "当用户请求写入文件、编辑内容或删除文件/目录时，必须使用 write_file、edit_file 或 delete_path。",
